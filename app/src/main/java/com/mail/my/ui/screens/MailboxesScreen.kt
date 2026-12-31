@@ -230,8 +230,8 @@ fun MailboxesScreen(
 
         // Sibling 2: Progressive Blurs + Floating Liquid Glass Chrome (OUTSIDE layerBackdrop!)
         if (glassConfig.needsScreenHazeSource) {
-            IosProgressiveStatusBarBlur(hazeState = screenHaze, modifier = Modifier.align(Alignment.TopCenter))
-            IosProgressiveBottomBlur(hazeState = screenHaze, modifier = Modifier.align(Alignment.BottomCenter))
+            IosProgressiveStatusBarBlur(hazeState = screenHaze, modifier = Modifier.align(Alignment.TopCenter), canvasColor = groupedBg)
+            IosProgressiveBottomBlur(hazeState = screenHaze, modifier = Modifier.align(Alignment.BottomCenter), canvasColor = groupedBg)
         }
 
         Row(

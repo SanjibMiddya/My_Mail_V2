@@ -31,7 +31,6 @@ import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -44,7 +43,332 @@ enum class DistortionWaveType(val id: String, val displayName: String) {
     HORIZONTAL("horizontal", "Horizontal")
 }
 
-// Lean, 100% AGSL-strict 7-Lump OKLab Saturated Aurora Rim Shader (API 33+)
+// 1. Authentic `liquid-glass-main` (`glass-gather.ts`) Gravity Lean / Pull AGSL Shader
+// Pulls all content & text smoothly INWARD toward the slider's right end as the thumb is dragged!
+private const val PAGE_GATHER_AGSL = """
+uniform shader uBackdrop;
+uniform float2 uSize;     // dp
+uniform float uDensity;
+uniform float2 uOrigin;   // focal pull point in dp (slider right end)
+uniform float uGather;    // 0..1.4 inward gravity pull
+uniform float uHaze;      // 0..1.0 subtle softening ring around origin
+
+float3 evalTap(float2 pDp, float2 maxPx) {
+  half4 h = uBackdrop.eval(clamp(pDp * uDensity, float2(1.0), maxPx));
+  return float3(h.r, h.g, h.b);
+}
+
+float3 softBlur9(float2 pDp, float rDp, float2 maxPx) {
+  if (rDp < 0.35) return evalTap(pDp, maxPx);
+  float r = min(rDp, 8.5);
+  float r2 = r * 0.707;
+  float3 acc = evalTap(pDp, maxPx) * 0.24;
+  acc += evalTap(pDp + float2( r,  0.0), maxPx) * 0.105;
+  acc += evalTap(pDp + float2(-r,  0.0), maxPx) * 0.105;
+  acc += evalTap(pDp + float2(0.0,  r), maxPx) * 0.105;
+  acc += evalTap(pDp + float2(0.0, -r), maxPx) * 0.105;
+  acc += evalTap(pDp + float2( r2,  r2), maxPx) * 0.085;
+  acc += evalTap(pDp + float2(-r2,  r2), maxPx) * 0.085;
+  acc += evalTap(pDp + float2( r2, -r2), maxPx) * 0.085;
+  acc += evalTap(pDp + float2(-r2, -r2), maxPx) * 0.085;
+  return acc;
+}
+
+half4 main(float2 fragCoord) {
+  float2 safeSize = max(uSize, float2(2.0));
+  float2 maxPx = max(safeSize * uDensity - float2(1.0), float2(1.0));
+  float2 p = fragCoord / max(uDensity, 0.5);
+
+  float2 d = p - uOrigin;
+  float dist = length(d);
+  float span = max(min(safeSize.x, safeSize.y), 320.0);
+
+  // Pull every pixel INWARD toward uOrigin (reading further out along d pulls the visual page toward uOrigin!)
+  float near = exp(-dist / (0.72 * span));
+  float2 move = d * (uGather * 0.24 * near);
+  float blurR = uHaze * 7.5 * near * near * smoothstep(32.0, 140.0, dist);
+
+  if (length(move) < 0.08 && blurR < 0.35) {
+    return uBackdrop.eval(fragCoord);
+  }
+  float3 col = softBlur9(p + move, blurR, maxPx);
+  return half4(half3(col), half(1.0));
+}
+"""
+
+// 2. True Radial Circular Wave Reveal AGSL Shader (Welcome -> Inbox)
+// Inside ring (d < 0): returns transparent (0.0) so live Inbox underneath shines through cleanly!
+// At frontier (d ~ 0): smooth convex glass bulge + 9-tap progressive blur + vivid OKLab color ribbon (ZERO triple-text ghosting!)
+private const val WELCOME_REVEAL_AGSL = """
+uniform shader uBackdrop;
+uniform float2 uSize;      // dp
+uniform float uDensity;
+uniform float4 uFront;     // ox, oy, radius, energy (dp)
+uniform float4 uWaveMeta;  // timeSec, glow, isLight, unused
+uniform float3 uC0;
+uniform float3 uC1;
+uniform float3 uC2;
+uniform float3 uC3;
+
+const float PI = 3.14159265;
+
+float3 samplePal(float t) {
+  float x = fract(t) * 4.0;
+  int i = int(clamp(floor(x), 0.0, 3.0));
+  float f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  if (i == 0) return mix(uC0, uC1, f);
+  if (i == 1) return mix(uC1, uC2, f);
+  if (i == 2) return mix(uC2, uC3, f);
+  return mix(uC3, uC0, f);
+}
+
+float3 evalTap(float2 pDp, float2 maxPx) {
+  half4 h = uBackdrop.eval(clamp(pDp * uDensity, float2(1.0), maxPx));
+  return float3(h.r, h.g, h.b);
+}
+
+float3 softBlur9(float2 pDp, float rDp, float2 maxPx) {
+  if (rDp < 0.35) return evalTap(pDp, maxPx);
+  float r = min(rDp, 9.0);
+  float r2 = r * 0.707;
+  float3 acc = evalTap(pDp, maxPx) * 0.24;
+  acc += evalTap(pDp + float2( r,  0.0), maxPx) * 0.105;
+  acc += evalTap(pDp + float2(-r,  0.0), maxPx) * 0.105;
+  acc += evalTap(pDp + float2(0.0,  r), maxPx) * 0.105;
+  acc += evalTap(pDp + float2(0.0, -r), maxPx) * 0.105;
+  acc += evalTap(pDp + float2( r2,  r2), maxPx) * 0.085;
+  acc += evalTap(pDp + float2(-r2,  r2), maxPx) * 0.085;
+  acc += evalTap(pDp + float2( r2, -r2), maxPx) * 0.085;
+  acc += evalTap(pDp + float2(-r2, -r2), maxPx) * 0.085;
+  return acc;
+}
+
+half4 main(float2 fragCoord) {
+  float2 safeSize = max(uSize, float2(2.0));
+  float2 maxPx = max(safeSize * uDensity - float2(1.0), float2(1.0));
+  float2 p = fragCoord / max(uDensity, 0.5);
+
+  float2 raw = p - uFront.xy;
+  float len = max(length(raw), 0.001);
+  float2 n = raw / len;
+  float angle = atan(raw.y, raw.x);
+  float radius = uFront.z;
+  float energy = uFront.w;
+  float time = uWaveMeta.x;
+  float glow = uWaveMeta.y;
+  float isLight = uWaveMeta.z;
+
+  // Organic breathing ripple along circular wave front
+  float wobble = 11.0 * (0.62 * sin(2.0 * angle + time * 1.6) + 0.38 * sin(3.0 * angle - time * 2.1 + 1.4));
+  float d = (len - radius) + wobble * energy;
+
+  // Mask: 0.0 behind the wave (reveals live Inbox underneath!), 1.0 ahead of the wave (Welcome stays visible!)
+  float welcomeMask = smoothstep(-26.0, 20.0, d);
+
+  // Luminous color wave ribbon centered on the reveal frontier
+  float ribbonA = 0.0;
+  if (glow > 0.005 && d < 92.0 && d > -115.0) {
+    if (d >= 0.0) {
+      float k = 1.0 - d / 92.0;
+      ribbonA = k * k * (3.0 - 2.0 * k);
+    } else {
+      float k = clamp(1.0 + d / 115.0, 0.0, 1.0);
+      ribbonA = pow(k, 2.2);
+    }
+    ribbonA *= glow * (isLight > 0.5 ? 0.65 : 0.85);
+  }
+
+  // Completely behind wave -> pure transparent so live Inbox underneath shows at 100% crispness
+  if (welcomeMask <= 0.002 && ribbonA <= 0.003) {
+    return half4(0.0);
+  }
+
+  // Far ahead of wave -> untouched crisp Welcome pixels
+  if (d > 110.0 && ribbonA <= 0.003) {
+    return uBackdrop.eval(fragCoord);
+  }
+
+  // Gentle optical glass lens bend + smooth progressive blur (ZERO RGB triple-ghosting!)
+  float u = d / 78.0;
+  float lift = exp(-u * u);
+  float2 bend = n * (energy * 16.0 * lift);
+  float blurR = energy * 8.5 * lift;
+  float3 welcomeCol = softBlur9(p - bend, blurR, maxPx);
+
+  // Saturated OKLab-style color wave crest
+  float flow = angle / (2.0 * PI) + time * 0.22 + d * 0.0025;
+  float3 waveCol = samplePal(flow);
+  float luma = dot(waveCol, float3(0.2126, 0.7152, 0.0722));
+  waveCol = clamp(mix(float3(luma), waveCol, 1.48), 0.0, 1.0);
+  float coreK = d / 20.0;
+  float coreFlash = exp(-coreK * coreK) * (isLight > 0.5 ? 0.22 : 0.55);
+  waveCol = clamp(mix(waveCol, float3(1.0), coreFlash), 0.0, 1.0);
+
+  // Premultiplied alpha composite: wave ribbon over masked Welcome layer
+  float outA = clamp(1.0 - (1.0 - welcomeMask) * (1.0 - ribbonA), 0.0, 1.0);
+  float3 premulRgb = welcomeCol * welcomeMask * (1.0 - ribbonA) + waveCol * ribbonA;
+  return half4(half3(premulRgb), half(outA));
+}
+"""
+
+// 3. Clean Zero-Ghosting Distortion Wave Shader (`glass-wave-model.ts` authentic optics!)
+// Ring wave has ZERO RGB text-splitting (aberration = 0.0) and smooth 9-tap progressive blur + gentle lens bulge!
+private const val WAVE_DISTORTION_AGSL = """
+uniform shader uBackdrop;
+uniform float2 uSize;       // dp
+uniform float uDensity;
+uniform float4 uFront;      // ox, oy, radius, energy (dp)
+uniform float4 uWaveMeta;   // mode(0=ring,1=vert,2=horiz), timeSec, glow, rim
+uniform float3 uC0;
+uniform float3 uC1;
+uniform float3 uC2;
+uniform float3 uC3;
+uniform float uIsLight;
+
+const float PI = 3.14159265;
+
+float3 samplePal(float t) {
+  float x = fract(t) * 4.0;
+  int i = int(clamp(floor(x), 0.0, 3.0));
+  float f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  if (i == 0) return mix(uC0, uC1, f);
+  if (i == 1) return mix(uC1, uC2, f);
+  if (i == 2) return mix(uC2, uC3, f);
+  return mix(uC3, uC0, f);
+}
+
+float3 evalTap(float2 pDp, float2 maxPx) {
+  half4 h = uBackdrop.eval(clamp(pDp * uDensity, float2(1.0), maxPx));
+  return float3(h.r, h.g, h.b);
+}
+
+float3 softBlur9(float2 pDp, float rDp, float2 maxPx) {
+  if (rDp < 0.35) return evalTap(pDp, maxPx);
+  float r = min(rDp, 8.5);
+  float r2 = r * 0.707;
+  float3 acc = evalTap(pDp, maxPx) * 0.24;
+  acc += evalTap(pDp + float2( r,  0.0), maxPx) * 0.105;
+  acc += evalTap(pDp + float2(-r,  0.0), maxPx) * 0.105;
+  acc += evalTap(pDp + float2(0.0,  r), maxPx) * 0.105;
+  acc += evalTap(pDp + float2(0.0, -r), maxPx) * 0.105;
+  acc += evalTap(pDp + float2( r2,  r2), maxPx) * 0.085;
+  acc += evalTap(pDp + float2(-r2,  r2), maxPx) * 0.085;
+  acc += evalTap(pDp + float2( r2, -r2), maxPx) * 0.085;
+  acc += evalTap(pDp + float2(-r2, -r2), maxPx) * 0.085;
+  return acc;
+}
+
+half4 main(float2 fragCoord) {
+  float2 safeSize = max(uSize, float2(2.0));
+  float2 maxPx = max(safeSize * uDensity - float2(1.0), float2(1.0));
+  float2 p = fragCoord / max(uDensity, 0.5);
+
+  float mode = uWaveMeta.x;
+  float time = uWaveMeta.y;
+  float glow = uWaveMeta.z;
+  float rimAmt = uWaveMeta.w;
+  float radius = uFront.z;
+  float energy = uFront.w;
+
+  float2 raw = p - uFront.xy;
+  float2 n = float2(0.0, -1.0);
+  float d = 0.0;
+  float angle = 0.0;
+
+  if (mode < 0.5) {
+    float len = max(length(raw), 0.001);
+    n = raw / len;
+    angle = atan(raw.y, raw.x);
+    float wobble = 11.0 * (0.62 * sin(2.0 * angle + time * 1.4) + 0.38 * sin(3.0 * angle - time * 1.8 + 1.5));
+    d = (len - radius) + wobble * energy;
+  } else if (mode < 1.5) {
+    float waveX = raw.x * 0.0065;
+    float arch = (raw.x * raw.x) / max(safeSize.x * 1.9, 1.0);
+    float wobble = 14.0 * (0.60 * sin(waveX + time * 1.6) + 0.40 * sin(waveX * 2.1 - time * 1.9 + 1.1));
+    float distFromBottom = (safeSize.y - p.y) - arch * 0.35;
+    d = (distFromBottom - radius) + wobble * energy;
+    n = float2(0.0, -1.0);
+    angle = raw.x / max(safeSize.x, 1.0) * PI;
+  } else {
+    float waveY = raw.y * 0.0065;
+    float arch = (raw.y * raw.y) / max(safeSize.y * 2.2, 1.0);
+    float wobble = 14.0 * (0.60 * sin(waveY + time * 1.6) + 0.40 * sin(waveY * 2.1 - time * 1.9 + 1.1));
+    float distFromLeft = p.x - arch * 0.30;
+    d = (distFromLeft - radius) + wobble * energy;
+    n = float2(1.0, 0.0);
+    angle = raw.y / max(safeSize.y, 1.0) * PI;
+  }
+
+  // Smooth optical glass lens bulge + progressive blur (NO text-duplicating RGB split!)
+  float lensW = mode < 0.5 ? 76.0 : 108.0;
+  float u = d / max(lensW * (d > 0.0 ? 0.85 : 1.4), 1.0);
+  float lift = exp(-u * u);
+  float amp = mode < 0.5 ? 14.5 : 18.0;
+  float2 bend = n * (energy * amp * lift);
+  float blurR = energy * (mode < 0.5 ? 7.5 : 9.5) * lift * (uIsLight > 0.5 ? 0.55 : 1.0);
+
+  // Subtle luminous wave glow band
+  float bandA = 0.0;
+  float lead = mode < 0.5 ? 64.0 : 96.0;
+  float tail = mode < 0.5 ? 135.0 : 190.0;
+  if (glow > 0.005 && d < lead && d > -tail) {
+    if (d >= 0.0) {
+      float k = 1.0 - d / lead;
+      bandA = k * k * (3.0 - 2.0 * k);
+    } else {
+      float base = clamp(1.0 + d / tail, 0.0, 1.0);
+      bandA = pow(base, 2.4);
+    }
+    bandA *= glow * (uIsLight > 0.5 ? 0.52 : 0.72);
+  }
+
+  // Screen-edge rim shimmer trailing the wave
+  float2 c = p - safeSize * 0.5;
+  float2 q = abs(c) - (safeSize * 0.5 - 34.0);
+  float edgeDist = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - 34.0;
+  float inset = max(-edgeDist, 0.0);
+  float rimA = 0.0;
+  if (rimAmt > 0.01 && inset < 44.0 && d < 28.0) {
+    float hk = inset / 13.0;
+    float reached = 1.0 - smoothstep(-50.0, 28.0, d);
+    rimA = exp(-hk * hk) * reached * rimAmt * (uIsLight > 0.5 ? 0.55 : 0.80);
+  }
+
+  if (lift < 0.005 && bandA < 0.004 && rimA < 0.004) {
+    return uBackdrop.eval(fragCoord);
+  }
+
+  float2 sDp = p - bend;
+  float3 col;
+  if (mode >= 0.5 && energy * lift > 0.15) {
+    // Micro 1.5dp prism ONLY on sweeping vertical/horizontal waves (never duplicates text!)
+    float2 microPrism = n * (1.5 * energy * lift);
+    float3 cR = softBlur9(sDp - microPrism, blurR, maxPx);
+    float3 cG = softBlur9(sDp, blurR, maxPx);
+    float3 cB = softBlur9(sDp + microPrism, blurR, maxPx);
+    col = float3(cR.r, cG.g, cB.b);
+  } else {
+    // Ring wave: pure crystal blur + optical bend (`aberration = 0.0`, exact website Ring wave!)
+    col = softBlur9(sDp, blurR, maxPx);
+  }
+
+  float flow = angle / (2.0 * PI) + time * 0.18 + d * 0.002;
+  float3 waveCol = samplePal(flow);
+  float luma = dot(waveCol, float3(0.2126, 0.7152, 0.0722));
+  waveCol = clamp(mix(float3(luma), waveCol, 1.45), 0.0, 1.0);
+  float coreK = (d + 4.0) / 20.0;
+  float coreFlash = exp(-coreK * coreK) * (uIsLight > 0.5 ? 0.18 : 0.45);
+  waveCol = clamp(mix(waveCol, float3(1.0), coreFlash), 0.0, 1.0);
+
+  float over = clamp(1.0 - (1.0 - bandA) * (1.0 - rimA), 0.0, 1.0);
+  float3 outRgb = mix(col, waveCol, over * 0.78);
+  return half4(half3(outRgb), half(1.0));
+}
+"""
+
+// 4. 7-Lump OKLab Saturated Aurora Rim Shader (API 33+)
 private const val AURORA_RIM_AGSL = """
 uniform float2 uSize;
 uniform float uDensity;
@@ -193,150 +517,6 @@ half4 main(float2 fragCoord) {
 }
 """
 
-// Lean, rock-solid 120Hz AGSL Screen-Bending Distortion Wave Shader (API 33+, explicit casts, 13 uniforms)
-// Delivers real live UI refraction + 5-band RGB chromatic dispersion + luminous wave crest & rim glow!
-private const val WAVE_DISTORTION_AGSL = """
-uniform shader uBackdrop;
-uniform float2 uSize;       // size in dp
-uniform float uDensity;
-uniform float4 uFront;      // ox, oy, radius, energy (dp)
-uniform float4 uWaveMeta;   // mode(0=ring,1=vert,2=horiz), timeSec, glow, rim
-uniform float3 uC0;         // vivid sRGB palette stop 0
-uniform float3 uC1;         // vivid sRGB palette stop 1
-uniform float3 uC2;         // vivid sRGB palette stop 2
-uniform float3 uC3;         // vivid sRGB palette stop 3
-uniform float uIsLight;
-
-const float PI = 3.14159265;
-
-float3 samplePal(float t) {
-  float x = fract(t) * 4.0;
-  int i = int(clamp(floor(x), 0.0, 3.0));
-  float f = fract(x);
-  f = f * f * (3.0 - 2.0 * f);
-  if (i == 0) return mix(uC0, uC1, f);
-  if (i == 1) return mix(uC1, uC2, f);
-  if (i == 2) return mix(uC2, uC3, f);
-  return mix(uC3, uC0, f);
-}
-
-float3 evalTap(float2 pDp, float2 maxPx) {
-  half4 h = uBackdrop.eval(clamp(pDp * uDensity, float2(1.0), maxPx));
-  return float3(h.r, h.g, h.b);
-}
-
-half4 main(float2 fragCoord) {
-  float2 safeSize = max(uSize, float2(2.0));
-  float2 maxPx = max(safeSize * uDensity - float2(1.0), float2(1.0));
-  float2 p = fragCoord / max(uDensity, 0.5);
-
-  float mode = uWaveMeta.x;
-  float time = uWaveMeta.y;
-  float glow = uWaveMeta.z;
-  float rimAmt = uWaveMeta.w;
-  float radius = uFront.z;
-  float energy = uFront.w;
-
-  float2 raw = p - uFront.xy;
-  float2 n = float2(0.0, -1.0);
-  float d = 0.0;
-  float angle = 0.0;
-
-  if (mode < 0.5) {
-    // Ring wave expanding radially from center
-    float len = max(length(raw), 0.001);
-    n = raw / len;
-    angle = atan(raw.y, raw.x);
-    float wobble = 14.0 * (0.62 * sin(2.0 * angle + time * 1.4) + 0.38 * sin(3.0 * angle - time * 1.8 + 1.5));
-    d = (len - radius) + wobble * energy;
-  } else if (mode < 1.5) {
-    // Vertical wave sweeping smoothly upward from bottom
-    float waveX = raw.x * 0.0065;
-    float arch = (raw.x * raw.x) / max(safeSize.x * 1.9, 1.0);
-    float wobble = 18.0 * (0.60 * sin(waveX + time * 1.6) + 0.40 * sin(waveX * 2.1 - time * 1.9 + 1.1));
-    float distFromBottom = (safeSize.y - p.y) - arch * 0.35;
-    d = (distFromBottom - radius) + wobble * energy;
-    n = float2(0.0, -1.0);
-    angle = raw.x / max(safeSize.x, 1.0) * PI;
-  } else {
-    // Horizontal wave sweeping across left -> right
-    float waveY = raw.y * 0.0065;
-    float arch = (raw.y * raw.y) / max(safeSize.y * 2.2, 1.0);
-    float wobble = 18.0 * (0.60 * sin(waveY + time * 1.6) + 0.40 * sin(waveY * 2.1 - time * 1.9 + 1.1));
-    float distFromLeft = p.x - arch * 0.30;
-    d = (distFromLeft - radius) + wobble * energy;
-    n = float2(1.0, 0.0);
-    angle = raw.y / max(safeSize.y, 1.0) * PI;
-  }
-
-  // Optical lens bulge & 5-band RGB chromatic dispersion
-  float lensW = mode < 0.5 ? 88.0 : 128.0;
-  float u = d / max(lensW * (d > 0.0 ? 0.85 : 1.45), 1.0);
-  float lift = exp(-u * u);
-  float amp = mode < 0.5 ? 28.0 : 36.0;
-  float2 bend = n * (energy * amp * lift);
-  float2 split = bend * 0.68;
-
-  // Luminous wave glow band
-  float bandA = 0.0;
-  float lead = mode < 0.5 ? 74.0 : 115.0;
-  float tail = mode < 0.5 ? 165.0 : 240.0;
-  if (glow > 0.005 && d < lead && d > -tail) {
-    if (d >= 0.0) {
-      float k = 1.0 - d / lead;
-      bandA = k * k * (3.0 - 2.0 * k);
-    } else {
-      float base = clamp(1.0 + d / tail, 0.0, 1.0);
-      bandA = pow(base, 2.2);
-    }
-    bandA *= glow * (uIsLight > 0.5 ? 0.68 : 0.88);
-  }
-
-  // Luminous edge rim behind wave front
-  float2 c = p - safeSize * 0.5;
-  float2 q = abs(c) - (safeSize * 0.5 - 32.0);
-  float edgeDist = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - 32.0;
-  float inset = max(-edgeDist, 0.0);
-  float rimA = 0.0;
-  if (rimAmt > 0.01 && inset < 48.0 && d < 30.0) {
-    float hk = inset / 14.0;
-    float reached = 1.0 - smoothstep(-60.0, 30.0, d);
-    rimA = exp(-hk * hk) * reached * rimAmt * (uIsLight > 0.5 ? 0.65 : 0.88);
-  }
-
-  if (lift < 0.004 && bandA < 0.004 && rimA < 0.004) {
-    return uBackdrop.eval(fragCoord);
-  }
-
-  // Sample real bent UI pixels with 5-band chromatic aberration
-  float2 sDp = p - bend;
-  float3 col;
-  if (dot(split, split) > 0.16) {
-    col = float3(0.0);
-    col += evalTap(sDp - split, maxPx)       * float3(0.571, 0.000, 0.000);
-    col += evalTap(sDp - split * 0.5, maxPx) * float3(0.343, 0.206, 0.000);
-    col += evalTap(sDp, maxPx)               * float3(0.086, 0.588, 0.086);
-    col += evalTap(sDp + split * 0.5, maxPx) * float3(0.000, 0.206, 0.343);
-    col += evalTap(sDp + split, maxPx)       * float3(0.000, 0.000, 0.571);
-  } else {
-    col = evalTap(sDp, maxPx);
-  }
-
-  // Vivid color wave crest + bright specular core
-  float flow = angle / (2.0 * PI) + time * 0.18 + d * 0.002;
-  float3 waveCol = samplePal(flow);
-  float luma = dot(waveCol, float3(0.2126, 0.7152, 0.0722));
-  waveCol = clamp(mix(float3(luma), waveCol, 1.48), 0.0, 1.0);
-  float coreK = (d + 6.0) / 24.0;
-  float coreFlash = exp(-coreK * coreK) * (uIsLight > 0.5 ? 0.25 : 0.62);
-  waveCol = clamp(mix(waveCol, float3(1.0), coreFlash), 0.0, 1.0);
-
-  float over = clamp(1.0 - (1.0 - bandA) * (1.0 - rimA), 0.0, 1.0);
-  float3 outRgb = mix(col, waveCol, over * 0.86);
-  return half4(half3(outRgb), half(1.0));
-}
-"""
-
 private data class WavePalette(val colors: Array<FloatArray>)
 
 private object WaveTimeline {
@@ -445,6 +625,14 @@ private object WaveTimeline {
         return 1f - inv * inv * inv
     }
 
+    fun maxCornerDistDp(ox: Float, oy: Float, wDp: Float, hDp: Float): Float {
+        val d0 = hypot(ox, oy)
+        val d1 = hypot(wDp - ox, oy)
+        val d2 = hypot(ox, hDp - oy)
+        val d3 = hypot(wDp - ox, hDp - oy)
+        return max(max(d0, d1), max(d2, d3))
+    }
+
     data class Sparkle(val angle: Float, val pace: Float, val phase: Float, val size: Float, val colFrac: Float)
 
     fun makeSparkles(count: Int): List<Sparkle> = List(count) { idx ->
@@ -454,20 +642,154 @@ private object WaveTimeline {
             angle = sc(0.7548776662) * 2f * PI.toFloat(),
             pace = 0.55f + 0.55f * sqrt(sc(0.8191725134)),
             phase = sc(0.6180339887) * 2f * PI.toFloat(),
-            size = 1.6f + 2.2f * sc(0.5497004779),
+            size = 1.6f + 2.1f * sc(0.5497004779),
             colFrac = sc(0.472135955)
         )
     }
 }
 
 /**
- * Permanently mounted `graphicsLayer` applying the 120Hz AGSL Distortion Wave RenderEffect
- * onto the live Compose screen (sets `renderEffect = null` when idle for 0% GPU cost).
+ * Gravity Pull / Lean RenderEffect ported from `liquid-glass-main` (`pullPage` + `glass-gather.ts`).
+ * Pulls all text and geometry smoothly toward `originPx` (e.g., slider right end) as `gather` increases!
+ */
+@Composable
+fun Modifier.pageGatherLeanEffect(
+    gather: Float,
+    haze: Float,
+    originPx: Offset?
+): Modifier {
+    val density = LocalDensity.current.density.coerceAtLeast(1f)
+    val shader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { RuntimeShader(PAGE_GATHER_AGSL) }
+                .onFailure { Log.e(TAG_WAVE, "PAGE_GATHER_AGSL compile failed", it) }
+                .getOrNull()
+        } else null
+    }
+
+    return this.graphicsLayer {
+        val g = gather.coerceIn(0f, 1.5f)
+        val h = haze.coerceIn(0f, 1.2f)
+        if (g <= 0.002f && h <= 0.002f) {
+            renderEffect = null
+            translationX = 0f
+            scaleX = 1f
+            scaleY = 1f
+            return@graphicsLayer
+        }
+        val wPx = size.width
+        val hPx = size.height
+        if (wPx < 4f || hPx < 4f) {
+            renderEffect = null
+            return@graphicsLayer
+        }
+
+        if (shader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val wDp = wPx / density
+            val hDp = hPx / density
+            val oxDp = (originPx?.x ?: (wPx * 0.84f)) / density
+            val oyDp = (originPx?.y ?: (hPx * 0.62f)) / density
+            runCatching {
+                shader.setFloatUniform("uSize", wDp, hDp)
+                shader.setFloatUniform("uDensity", density)
+                shader.setFloatUniform("uOrigin", oxDp, oyDp)
+                shader.setFloatUniform("uGather", g)
+                shader.setFloatUniform("uHaze", h)
+                renderEffect = RenderEffect.createRuntimeShaderEffect(shader, "uBackdrop").asComposeRenderEffect()
+            }.onFailure {
+                renderEffect = null
+            }
+        } else {
+            // Clean fallback for Android < 13: subtle rightward magnetic lean
+            renderEffect = null
+            translationX = g * 18f * density
+            val s = 1f - g * 0.025f
+            scaleX = s
+            scaleY = s
+        }
+    }
+}
+
+/**
+ * True Circular Wave Reveal RenderEffect transitioning WelcomeScreen seamlessly into live Inbox!
+ */
+@Composable
+fun Modifier.welcomeWaveRevealEffect(
+    revealProgress: Float,
+    originPx: Offset?,
+    palette: AuroraPalette,
+    isDark: Boolean
+): Modifier {
+    val density = LocalDensity.current.density.coerceAtLeast(1f)
+    val shader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { RuntimeShader(WELCOME_REVEAL_AGSL) }
+                .onFailure { Log.e(TAG_WAVE, "WELCOME_REVEAL_AGSL compile failed", it) }
+                .getOrNull()
+        } else null
+    }
+
+    return this.graphicsLayer {
+        val p = revealProgress.coerceIn(0f, 1f)
+        if (p <= 0.001f) {
+            renderEffect = null
+            alpha = 1f
+            return@graphicsLayer
+        }
+        if (p >= 0.998f) {
+            renderEffect = null
+            alpha = 0f
+            return@graphicsLayer
+        }
+        val wPx = size.width
+        val hPx = size.height
+        if (wPx < 4f || hPx < 4f) {
+            renderEffect = null
+            return@graphicsLayer
+        }
+
+        if (shader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            alpha = 1f
+            val wDp = wPx / density
+            val hDp = hPx / density
+            val oxDp = (originPx?.x ?: (wPx * 0.84f)) / density
+            val oyDp = (originPx?.y ?: (hPx * 0.62f)) / density
+            val maxR = WaveTimeline.maxCornerDistDp(oxDp, oyDp, wDp, hDp) + 120f
+            val moved = WaveTimeline.easeOutCubic(p)
+            val radius = maxR * moved
+            val energy = WaveTimeline.smooth(0f, 0.08f, p) * (1f - WaveTimeline.smooth(0.60f, 1.0f, p))
+            val glow = WaveTimeline.smooth(0f, 0.06f, p) * (1f - WaveTimeline.smooth(0.66f, 1.0f, p))
+            val cols = WaveTimeline.srgb4(palette)
+
+            runCatching {
+                shader.setFloatUniform("uSize", wDp, hDp)
+                shader.setFloatUniform("uDensity", density)
+                shader.setFloatUniform("uFront", oxDp, oyDp, radius, energy)
+                shader.setFloatUniform("uWaveMeta", p * 2.2f, glow, if (isDark) 0f else 1f, 0f)
+                shader.setFloatUniform("uC0", cols[0][0], cols[0][1], cols[0][2])
+                shader.setFloatUniform("uC1", cols[1][0], cols[1][1], cols[1][2])
+                shader.setFloatUniform("uC2", cols[2][0], cols[2][1], cols[2][2])
+                shader.setFloatUniform("uC3", cols[3][0], cols[3][1], cols[3][2])
+                renderEffect = RenderEffect.createRuntimeShaderEffect(shader, "uBackdrop").asComposeRenderEffect()
+            }.onFailure {
+                renderEffect = null
+                alpha = 1f - p
+            }
+        } else {
+            renderEffect = null
+            alpha = (1f - p).coerceIn(0f, 1f)
+        }
+    }
+}
+
+/**
+ * Clean, zero-ghosting 120Hz AGSL Distortion Wave anchored to `originPx` (e.g., exact Theme button!).
  */
 @Composable
 fun Modifier.distortionWaveEffect(
     waveProgress: Float,
     waveType: DistortionWaveType,
+    originPx: Offset?,
     palette: AuroraPalette,
     isDark: Boolean
 ): Modifier {
@@ -493,11 +815,13 @@ fun Modifier.distortionWaveEffect(
         }
         val wDp = wPx / density
         val hDp = hPx / density
+        val oxDp = (originPx?.x ?: (wPx * 0.5f)) / density
+        val oyDp = (originPx?.y ?: (hPx * 0.5f)) / density
         val p = waveProgress.coerceIn(0f, 1f)
         val moved = WaveTimeline.easeOutCubic(p)
-        val energy = WaveTimeline.smooth(0f, 0.08f, p) * (1f - WaveTimeline.smooth(0.58f, 0.98f, p))
-        val glow = WaveTimeline.smooth(0f, 0.06f, p) * (1f - WaveTimeline.smooth(0.65f, 1.0f, p))
-        val rim = WaveTimeline.smooth(0.08f, 0.25f, p) * (1f - WaveTimeline.smooth(0.80f, 1.0f, p))
+        val energy = WaveTimeline.smooth(0f, 0.08f, p) * (1f - WaveTimeline.smooth(0.55f, 0.96f, p))
+        val glow = WaveTimeline.smooth(0f, 0.06f, p) * (1f - WaveTimeline.smooth(0.62f, 1.0f, p))
+        val rim = WaveTimeline.smooth(0.08f, 0.25f, p) * (1f - WaveTimeline.smooth(0.78f, 1.0f, p))
 
         val modeF = when (waveType) {
             DistortionWaveType.RING -> 0f
@@ -505,9 +829,9 @@ fun Modifier.distortionWaveEffect(
             DistortionWaveType.HORIZONTAL -> 2f
         }
         val maxSpan = when (waveType) {
-            DistortionWaveType.RING -> hypot(wDp * 0.5f, hDp * 0.5f) + 120f
-            DistortionWaveType.VERTICAL -> hDp + 160f
-            DistortionWaveType.HORIZONTAL -> wDp + 160f
+            DistortionWaveType.RING -> WaveTimeline.maxCornerDistDp(oxDp, oyDp, wDp, hDp) + 110f
+            DistortionWaveType.VERTICAL -> hDp + 150f
+            DistortionWaveType.HORIZONTAL -> wDp + 150f
         }
         val radius = maxSpan * moved
         val cols = WaveTimeline.srgb4(palette)
@@ -515,8 +839,8 @@ fun Modifier.distortionWaveEffect(
         runCatching {
             shader.setFloatUniform("uSize", wDp, hDp)
             shader.setFloatUniform("uDensity", density)
-            shader.setFloatUniform("uFront", wDp * 0.5f, hDp * 0.5f, radius, energy)
-            shader.setFloatUniform("uWaveMeta", modeF, p * 2.4f, glow, rim)
+            shader.setFloatUniform("uFront", oxDp, oyDp, radius, energy)
+            shader.setFloatUniform("uWaveMeta", modeF, p * 2.2f, glow, rim)
             shader.setFloatUniform("uC0", cols[0][0], cols[0][1], cols[0][2])
             shader.setFloatUniform("uC1", cols[1][0], cols[1][1], cols[1][2])
             shader.setFloatUniform("uC2", cols[2][0], cols[2][1], cols[2][2])
@@ -531,7 +855,7 @@ fun Modifier.distortionWaveEffect(
 }
 
 /**
- * Full-screen 120Hz 7-Lump OKLab Saturated Aurora Rim + Twinkling Wave Particles overlay.
+ * Full-screen 120Hz 7-Lump OKLab Saturated Aurora Rim + Button-Anchored Twinkling Wave Particles.
  */
 @Composable
 fun AuroraWaveOverlay(
@@ -539,6 +863,7 @@ fun AuroraWaveOverlay(
     palette: AuroraPalette,
     waveProgress: Float,
     waveType: DistortionWaveType,
+    waveOriginPx: Offset?,
     isDark: Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -614,32 +939,27 @@ fun AuroraWaveOverlay(
             }
         }
 
-        // 2. Twinkling Particles + API < 33 fallback glow crest
+        // 2. Button-Anchored Twinkling Wave Particles
         if (waveActive) {
+            val ox = waveOriginPx?.x ?: (wPx * 0.5f)
+            val oy = waveOriginPx?.y ?: (hPx * 0.5f)
             val p = waveProgress.coerceIn(0f, 1f)
             val moved = WaveTimeline.easeOutCubic(p)
             val fade = WaveTimeline.smooth(0f, 0.08f, p) * (1f - WaveTimeline.smooth(0.62f, 1.0f, p))
             val pColor = if (isDark) Color.White else Color(palette.accentHex)
-
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                val accent = Color(palette.accentHex)
-                val r = hypot(wPx * 0.5f, hPx * 0.5f) * moved
-                drawCircle(
-                    color = accent.copy(alpha = fade * 0.55f),
-                    radius = r.coerceAtLeast(1f),
-                    center = Offset(wPx * 0.5f, hPx * 0.5f),
-                    style = Stroke(width = 36.dp.toPx())
-                )
-            }
+            val maxR = max(
+                max(hypot(ox, oy), hypot(wPx - ox, oy)),
+                max(hypot(ox, hPx - oy), hypot(wPx - ox, hPx - oy))
+            )
 
             for (sp in sparkles) {
                 val twinkle = 0.45f + 0.55f * sin(p * 18f + sp.phase)
-                val alpha = (fade * twinkle * (if (isDark) 0.85f else 0.70f)).coerceIn(0f, 1f)
+                val alpha = (fade * twinkle * (if (isDark) 0.82f else 0.68f)).coerceIn(0f, 1f)
                 if (alpha <= 0.02f) continue
                 val pos = when (waveType) {
                     DistortionWaveType.RING -> {
-                        val rPx = hypot(wPx * 0.5f, hPx * 0.5f) * moved * sp.pace
-                        Offset(wPx * 0.5f + cos(sp.angle) * rPx, hPx * 0.5f + sin(sp.angle) * rPx)
+                        val rPx = maxR * moved * sp.pace
+                        Offset(ox + cos(sp.angle) * rPx, oy + sin(sp.angle) * rPx)
                     }
                     DistortionWaveType.VERTICAL -> {
                         val yPx = hPx * (1f - moved * sp.pace)

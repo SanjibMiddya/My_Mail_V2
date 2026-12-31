@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -69,6 +70,7 @@ import com.mail.my.ui.shaders.AuroraWaveOverlay
 import com.mail.my.ui.shaders.DistortionWaveType
 import com.mail.my.ui.shaders.LocalHazeState
 import com.mail.my.ui.shaders.distortionWaveEffect
+import com.mail.my.ui.shaders.welcomeWaveRevealEffect
 import com.mail.my.ui.theme.AppTheme
 import com.mail.my.ui.theme.LocalLiquidGlassConfig
 import com.mail.my.ui.theme.LocalScreenBackdrop
@@ -129,22 +131,31 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
 
     SideEffect { onStatusBarStyle(isDark) }
 
-    // Website-calibrated crystal Liquid Glass defaults (live tunable in Settings with 0 rebuild!)
+    // Calibrated Core Liquid Glass defaults (crystal refraction + crisp legibility in Dark & Light)
     var glassStyle by remember { mutableStateOf(GlassSurfaceStyle.LIQUID_GLASS) }
     var interactiveDrag by remember { mutableStateOf(true) }
-    var liveBlurDp by remember { mutableFloatStateOf(6.0f) }
-    var liveRefractionDp by remember { mutableFloatStateOf(28f) }
+    var liveBlurDp by remember { mutableFloatStateOf(7.0f) }
+    var liveRefractionDp by remember { mutableFloatStateOf(26f) }
     var liveTintAlpha by remember { mutableFloatStateOf(0.22f) }
 
     var auroraEnabled by remember { mutableStateOf(false) }
     var auroraPalette by remember { mutableStateOf(AuroraPalette.COLORFUL) }
+
+    // Button-anchored Distortion Wave state (only runs on deliberate actions: Theme Switch & Settings Wave Test!)
     var waveTriggerId by remember { mutableIntStateOf(0) }
     var activeWaveType by remember { mutableStateOf(DistortionWaveType.RING) }
+    var waveOriginPx by remember { mutableStateOf<Offset?>(null) }
     val waveProgressAnim = remember { Animatable(0f) }
+
+    // True Radial Wave Reveal state for Welcome -> Inbox transition!
+    var showWelcome by remember { mutableStateOf(true) }
+    var revealingWelcome by remember { mutableStateOf(false) }
+    var welcomeRevealOriginPx by remember { mutableStateOf<Offset?>(null) }
+    val welcomeRevealAnim = remember { Animatable(0f) }
 
     LaunchedEffect(waveTriggerId) {
         if (waveTriggerId > 0) {
-            val durationMs = if (activeWaveType == DistortionWaveType.RING) 2450 else 2100
+            val durationMs = if (activeWaveType == DistortionWaveType.RING) 1550 else 1450
             waveProgressAnim.snapTo(0f)
             waveProgressAnim.animateTo(
                 targetValue = 1f,
@@ -154,15 +165,16 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
         }
     }
 
-    val fireWave: (DistortionWaveType) -> Unit = { type ->
+    val fireWave: (DistortionWaveType, Offset?) -> Unit = { type, origin ->
         activeWaveType = type
+        waveOriginPx = origin
         waveTriggerId += 1
     }
 
     val customTuning = remember(liveBlurDp, liveRefractionDp, liveTintAlpha) {
         GlassSurfaceOpticalTuning(
             blurRadiusDp = liveBlurDp,
-            refractionHeightDp = 16f,
+            refractionHeightDp = 15f,
             refractionAmountDp = liveRefractionDp,
             tintOpacity = liveTintAlpha,
             glassGlow = true,
@@ -176,10 +188,10 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
 
     val effectiveGlass = remember(glassStyle, interactiveDrag, customTuning) {
         val popupTuning = customTuning.copy(
-            blurRadiusDp = (liveBlurDp + 9f).coerceAtMost(20f),
-            refractionHeightDp = 14f,
+            blurRadiusDp = (liveBlurDp + 8f).coerceAtMost(22f),
+            refractionHeightDp = 13f,
             refractionAmountDp = (liveRefractionDp * 0.78f).coerceAtLeast(16f),
-            tintOpacity = (liveTintAlpha + 0.18f).coerceAtMost(0.55f)
+            tintOpacity = (liveTintAlpha + 0.16f).coerceAtMost(0.55f)
         )
         EffectiveLiquidGlassConfig(
             storedConfig = LiquidGlassConfig(
@@ -205,7 +217,6 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
         )
     }
 
-    var showWelcome by remember { mutableStateOf(true) }
     var inboxOpen by remember { mutableStateOf(true) }
     var activeMailboxTitle by remember { mutableStateOf("All Inboxes") }
     var activeMailboxFilter by remember { mutableStateOf("all_inboxes") }
@@ -237,9 +248,29 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
     }
 
     val scope = rememberCoroutineScope()
-    val screenW = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.toPx() }.coerceAtLeast(1f)
+    val density = LocalDensity.current
+    val cfg = LocalConfiguration.current
+    val screenW = with(density) { cfg.screenWidthDp.dp.toPx() }.coerceAtLeast(1f)
+    val screenH = with(density) { cfg.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
 
-    // Critically damped card recession (NEVER overshoots below 0f -> eliminates RoundedCornerShape crash!)
+    val launchWelcomeReveal: (Offset) -> Unit = { origin ->
+        if (!revealingWelcome) {
+            inboxOpen = true
+            welcomeRevealOriginPx = origin
+            revealingWelcome = true
+            scope.launch {
+                welcomeRevealAnim.snapTo(0f)
+                welcomeRevealAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 1280, easing = LinearEasing)
+                )
+                showWelcome = false
+                revealingWelcome = false
+                welcomeRevealAnim.snapTo(0f)
+            }
+        }
+    }
+
     val anySheetOpen = showCompose || showSettings
     val recessionRaw by animateFloatAsState(
         targetValue = if (anySheetOpen) 1f else 0f,
@@ -262,7 +293,7 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
     val navProg = navProgAnim.value.coerceIn(0f, 1f)
     val readerProg = readerProgAnim.value.coerceIn(0f, 1f)
 
-    BackHandler(enabled = showSettings || showCompose || openMessage != null || inboxOpen) {
+    BackHandler(enabled = !showWelcome && (showSettings || showCompose || openMessage != null || inboxOpen)) {
         when {
             showSettings -> showSettings = false
             showCompose -> showCompose = false
@@ -287,6 +318,7 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                     .distortionWaveEffect(
                         waveProgress = waveProgressAnim.value,
                         waveType = activeWaveType,
+                        originPx = waveOriginPx,
                         palette = auroraPalette,
                         isDark = isDark
                     )
@@ -313,20 +345,8 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                                 }
                             )
                     ) {
-                        if (showWelcome) {
-                            WelcomeScreen(
-                                isDark = isDark,
-                                onToggleTheme = {
-                                    themeMode = if (isDark) ThemeMode.LIGHT else ThemeMode.DARK
-                                    fireWave(DistortionWaveType.RING)
-                                },
-                                onTriggerWave = { fireWave(DistortionWaveType.VERTICAL) },
-                                onEnterInbox = {
-                                    showWelcome = false
-                                    inboxOpen = true
-                                }
-                            )
-                        } else {
+                        // Base Mail App Layer (mounted whenever Welcome is hidden OR revealing into Inbox!)
+                        if (!showWelcome || revealingWelcome) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -346,7 +366,10 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                                         showCompose = true
                                     },
                                     onOpenSettings = { showSettings = true },
-                                    onReplayWelcome = { showWelcome = true }
+                                    onReplayWelcome = {
+                                        revealingWelcome = false
+                                        showWelcome = true
+                                    }
                                 )
                                 if (navProg > 0.01f) {
                                     Box(
@@ -394,11 +417,12 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                                         onOpenSettings = { showSettings = true },
                                         onToggleTheme = {
                                             themeMode = if (isDark) ThemeMode.LIGHT else ThemeMode.DARK
-                                            fireWave(DistortionWaveType.RING)
+                                            // Anchor ring wave cleanly to the top-right `•••` menu area
+                                            fireWave(DistortionWaveType.RING, Offset(screenW * 0.88f, screenH * 0.10f))
                                         }
                                     )
 
-                                    if (openMessage == null && !anySheetOpen) {
+                                    if (!showWelcome && openMessage == null && !anySheetOpen) {
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.CenterStart)
@@ -501,6 +525,31 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                                 }
                             }
                         }
+
+                        // Welcome Overlay Layer (dissolves radially via WELCOME_REVEAL_AGSL right into live Inbox!)
+                        if (showWelcome) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .welcomeWaveRevealEffect(
+                                        revealProgress = welcomeRevealAnim.value,
+                                        originPx = welcomeRevealOriginPx,
+                                        palette = auroraPalette,
+                                        isDark = isDark
+                                    )
+                            ) {
+                                WelcomeScreen(
+                                    isDark = isDark,
+                                    onToggleThemeFromOrigin = { btnOrigin ->
+                                        themeMode = if (isDark) ThemeMode.LIGHT else ThemeMode.DARK
+                                        fireWave(DistortionWaveType.RING, btnOrigin)
+                                    },
+                                    onEnterInboxFromOrigin = { sliderEndOrigin ->
+                                        launchWelcomeReveal(sliderEndOrigin)
+                                    }
+                                )
+                            }
+                        }
                     }
 
                     AnimatedVisibility(
@@ -534,7 +583,6 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                                 )
                                 messages = listOf(newItem) + messages
                                 showCompose = false
-                                fireWave(DistortionWaveType.RING)
                             }
                         )
                     }
@@ -554,7 +602,7 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                             themeMode = themeMode,
                             onThemeModeChange = {
                                 themeMode = it
-                                fireWave(DistortionWaveType.RING)
+                                fireWave(DistortionWaveType.RING, Offset(screenW * 0.5f, screenH * 0.18f))
                             },
                             glassStyle = glassStyle,
                             onGlassStyleChange = { glassStyle = it },
@@ -570,18 +618,33 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                             onAuroraEnabledChange = { auroraEnabled = it },
                             auroraPalette = auroraPalette,
                             onAuroraPaletteChange = { auroraPalette = it },
-                            onTriggerWave = { wt -> fireWave(wt) },
-                            onReplayWelcome = { showWelcome = true },
+                            onTriggerWave = { wt ->
+                                val origin = when (wt) {
+                                    DistortionWaveType.RING -> Offset(screenW * 0.5f, screenH * 0.72f)
+                                    DistortionWaveType.VERTICAL -> Offset(screenW * 0.5f, screenH)
+                                    DistortionWaveType.HORIZONTAL -> Offset(0f, screenH * 0.5f)
+                                }
+                                fireWave(wt, origin)
+                            },
+                            onReplayWelcome = {
+                                revealingWelcome = false
+                                showWelcome = true
+                            },
                             onDismiss = { showSettings = false }
                         )
                     }
                 }
 
+                // 7-Lump OKLab Saturated Aurora Rim + Anchored Twinkling Particles
+                val activeParticleProg = if (revealingWelcome) welcomeRevealAnim.value else waveProgressAnim.value
+                val activeParticleType = if (revealingWelcome) DistortionWaveType.RING else activeWaveType
+                val activeParticleOrigin = if (revealingWelcome) welcomeRevealOriginPx else waveOriginPx
                 AuroraWaveOverlay(
                     auroraEnabled = auroraEnabled,
                     palette = auroraPalette,
-                    waveProgress = waveProgressAnim.value,
-                    waveType = activeWaveType,
+                    waveProgress = activeParticleProg,
+                    waveType = activeParticleType,
+                    waveOriginPx = activeParticleOrigin,
                     isDark = isDark
                 )
             }

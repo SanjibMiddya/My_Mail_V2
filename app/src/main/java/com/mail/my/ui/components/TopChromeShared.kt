@@ -40,20 +40,21 @@ fun IosProgressiveStatusBarBlur(
     hazeState: HazeState,
     modifier: Modifier = Modifier,
     extraHeightBelowStatusBar: Dp = 66.dp,
-    blurRadius: Dp = 24.dp
+    blurRadius: Dp = 24.dp,
+    canvasColor: Color? = null
 ) {
     val blurEnabled = LocalLiquidGlassConfig.current.cardsAndToolbarsBlurEnabled
     val colors = LocalAppColors.current
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bandHeight = statusTop + extraHeightBelowStatusBar
-    val baseBg = if (colors.isDark) Color(0xFF000000) else Color(0xFFFFFFFF)
+    val baseBg = canvasColor ?: if (colors.isDark) Color(0xFF000000) else Color(0xFFFFFFFF)
 
     val fadeScrim = remember(baseBg, colors.isDark) {
         Brush.verticalGradient(
             colorStops = arrayOf(
-                0.00f to baseBg.copy(alpha = if (colors.isDark) 0.92f else 0.94f),
-                0.56f to baseBg.copy(alpha = if (colors.isDark) 0.64f else 0.68f),
-                0.84f to baseBg.copy(alpha = if (colors.isDark) 0.24f else 0.26f),
+                0.00f to baseBg.copy(alpha = if (colors.isDark) 0.94f else 0.96f),
+                0.56f to baseBg.copy(alpha = if (colors.isDark) 0.66f else 0.72f),
+                0.84f to baseBg.copy(alpha = if (colors.isDark) 0.24f else 0.28f),
                 1.00f to Color.Transparent
             )
         )
@@ -98,20 +99,21 @@ fun IosProgressiveBottomBlur(
     hazeState: HazeState,
     modifier: Modifier = Modifier,
     extraHeightAboveNavBar: Dp = 84.dp,
-    blurRadius: Dp = 24.dp
+    blurRadius: Dp = 24.dp,
+    canvasColor: Color? = null
 ) {
     val blurEnabled = LocalLiquidGlassConfig.current.cardsAndToolbarsBlurEnabled
     val colors = LocalAppColors.current
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bandHeight = navBottom + extraHeightAboveNavBar
-    val baseBg = if (colors.isDark) Color(0xFF000000) else Color(0xFFFFFFFF)
+    val baseBg = canvasColor ?: if (colors.isDark) Color(0xFF000000) else Color(0xFFFFFFFF)
 
     val fadeScrim = remember(baseBg, colors.isDark) {
         Brush.verticalGradient(
             colorStops = arrayOf(
                 0.00f to Color.Transparent,
-                0.22f to baseBg.copy(alpha = if (colors.isDark) 0.24f else 0.26f),
-                0.58f to baseBg.copy(alpha = if (colors.isDark) 0.66f else 0.70f),
+                0.22f to baseBg.copy(alpha = if (colors.isDark) 0.24f else 0.28f),
+                0.58f to baseBg.copy(alpha = if (colors.isDark) 0.66f else 0.72f),
                 1.00f to baseBg.copy(alpha = if (colors.isDark) 0.94f else 0.96f)
             )
         )
