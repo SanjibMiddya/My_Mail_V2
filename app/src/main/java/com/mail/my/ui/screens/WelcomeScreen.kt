@@ -354,10 +354,7 @@ fun WelcomeScreen(
                             fontWeight = FontWeight.Medium,
                             fontSize = 17.sp,
                             letterSpacing = (-0.2).sp,
-                            style = androidx.compose.ui.text.TextStyle(
-                                brush = if (confirmed) null else shimmerBrush,
-                                color = if (confirmed) colors.label else Color.Unspecified
-                            ),
+                            style = if (confirmed) androidx.compose.ui.text.TextStyle(color = colors.label) else androidx.compose.ui.text.TextStyle(brush = shimmerBrush),
                             modifier = Modifier
                                 .align(Alignment.Center)
                                 .padding(start = if (confirmed) 0.dp else 24.dp)
