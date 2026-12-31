@@ -1,0 +1,80 @@
+name: Build My Mail v2 Native APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: 'v2preview = 120Hz AOT side-by-side (com.mail.my.v2), release = final (com.mail.my), debug = debug'
+        required: true
+        default: 'v2preview'
+        type: choice
+        options:
+          - v2preview
+          - release
+          - debug
+
+concurrency:
+  group: mymail-v2-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Accept Android SDK Licenses
+        run: |
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          fi
+
+      - name: Setup Gradle Cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Native Android APK
+        run: |
+          chmod +x gradlew
+          VARIANT="${{ github.event.inputs.variant || 'v2preview' }}"
+          if [ "$VARIANT" = "release" ]; then
+            ./gradlew assembleRelease --no-daemon --stacktrace
+          elif [ "$VARIANT" = "debug" ]; then
+            ./gradlew assembleDebug --no-daemon --stacktrace
+          else
+            ./gradlew assembleV2preview --no-daemon --stacktrace
+          fi
+
+      - name: Collect APK Artifact
+        run: |
+          mkdir -p artifacts
+          VARIANT="${{ github.event.inputs.variant || 'v2preview' }}"
+          if [ "$VARIANT" = "release" ]; then
+            SRC=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            cp "$SRC" artifacts/MyMail-v2-release.apk
+          elif [ "$VARIANT" = "debug" ]; then
+            SRC=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+            cp "$SRC" artifacts/MyMail-v2-debug.apk
+          else
+            SRC=$(find app/build/outputs/apk/v2preview -name "*.apk" | head -n 1)
+            cp "$SRC" artifacts/MyMail-v2-preview.apk
+          fi
+          ls -lh artifacts/
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyMail-v2-${{ github.event.inputs.variant || 'v2preview' }}-APK
+          path: artifacts/*.apk
+          retention-days: 14

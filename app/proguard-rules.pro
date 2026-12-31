@@ -1,0 +1,5 @@
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,Exceptions,SourceFile,LineNumberTable
+-keepattributes RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations,RuntimeVisibleTypeAnnotations
+-keep class com.mail.my.data.** { *; }
+-dontwarn dev.chrisbanes.haze.**
+-dontwarn com.kyant.backdrop.**
