@@ -18,14 +18,24 @@ android {
         applicationId = "com.mail.my"
         minSdk = 26
         targetSdk = 37
-        versionCode = 200
-        versionName = "2.0.0-phase1"
+        versionCode = 201
+        versionName = "2.0.1-phase1"
+    }
+
+    signingConfigs {
+        create("v2preview") {
+            storeFile = file("v2preview.keystore")
+            storePassword = System.getenv("V2_PREVIEW_STORE_PASS") ?: "mymailv2preview"
+            keyAlias = System.getenv("V2_PREVIEW_KEY_ALIAS") ?: "v2preview"
+            keyPassword = System.getenv("V2_PREVIEW_KEY_PASS") ?: "mymailv2preview"
+        }
     }
 
     buildTypes {
         debug {
             applicationIdSuffix = ".v2"
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("v2preview")
         }
         release {
             isMinifyEnabled = true
@@ -35,12 +45,13 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("v2preview")
         }
         create("v2preview") {
             initWith(getByName("release"))
             applicationIdSuffix = ".v2"
             matchingFallbacks += listOf("release")
+            signingConfig = signingConfigs.getByName("v2preview")
         }
     }
 

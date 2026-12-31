@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
@@ -346,7 +347,7 @@ fun IosLiquidGlassPill(
 
         Box(
             modifier = Modifier
-                .matchParentSize()
+                .defaultMinSize(minWidth = height, minHeight = height)
                 .padding(contentPadding),
             contentAlignment = contentAlignment,
             content = content

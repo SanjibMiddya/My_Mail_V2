@@ -132,9 +132,9 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
     // Website-calibrated crystal Liquid Glass defaults (live tunable in Settings with 0 rebuild!)
     var glassStyle by remember { mutableStateOf(GlassSurfaceStyle.LIQUID_GLASS) }
     var interactiveDrag by remember { mutableStateOf(true) }
-    var liveBlurDp by remember { mutableFloatStateOf(1.5f) }
-    var liveRefractionDp by remember { mutableFloatStateOf(32f) }
-    var liveTintAlpha by remember { mutableFloatStateOf(0.12f) }
+    var liveBlurDp by remember { mutableFloatStateOf(6.0f) }
+    var liveRefractionDp by remember { mutableFloatStateOf(28f) }
+    var liveTintAlpha by remember { mutableFloatStateOf(0.22f) }
 
     var auroraEnabled by remember { mutableStateOf(false) }
     var auroraPalette by remember { mutableStateOf(AuroraPalette.COLORFUL) }
