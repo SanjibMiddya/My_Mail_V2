@@ -982,7 +982,7 @@ fun IosLiquidGlassMorphMenuHost(
                                         val cardAlpha = frameHolder.currentCardAlpha(p)
                                         val r = frameHolder.currentLocalCornerRadiusPx(p)
                                         if (config.hideAnchorWhenOpen && anchorToHide != null) {
-                                            val nextTriggerAlpha = 1f - (p / 0.14f).coerceIn(0f, 1f)
+                                            val nextTriggerAlpha = if (isOpen || p > 0.04f) 0f else (1f - (p / 0.04f)).coerceIn(0f, 1f)
                                             if (frameHolder.lastTriggerHideAlpha != nextTriggerAlpha) {
                                                 frameHolder.lastTriggerHideAlpha = nextTriggerAlpha
                                                 anchorToHide.triggerHideAlpha = nextTriggerAlpha

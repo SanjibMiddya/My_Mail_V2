@@ -62,6 +62,8 @@ import com.mail.my.data.model.MailItem
 import com.mail.my.ui.components.IosLiquidGlassCircleButton
 import com.mail.my.ui.components.IosLiquidGlassMorphMenu
 import com.mail.my.ui.components.IosLiquidGlassPill
+import com.mail.my.ui.components.LiquidMenuColumn
+import com.mail.my.ui.components.LiquidMenuItemSpec
 import com.mail.my.ui.components.IosProgressiveBottomBlur
 import com.mail.my.ui.components.IosProgressiveStatusBarBlur
 import com.mail.my.ui.components.MorphMenuAlignment
@@ -303,14 +305,17 @@ fun MailboxesScreen(
                         targetCornerRadiusDp = 22.dp,
                         horizontalAlignment = MorphMenuAlignment.End
                     ) { _ ->
-                        Column(modifier = Modifier.width(214.dp).padding(vertical = 6.dp)) {
-                            MorphMenuActionRow(Icons.Rounded.Settings, "Settings") {
-                                menuOpen = false; onOpenSettings()
-                            }
-                            MorphMenuActionRow(Icons.Rounded.Star, "Replay Welcome") {
-                                menuOpen = false; onReplayWelcome()
-                            }
-                        }
+                        LiquidMenuColumn(
+                            width = 214.dp,
+                            items = listOf(
+                                LiquidMenuItemSpec(Icons.Rounded.Settings, "Settings") {
+                                    menuOpen = false; onOpenSettings()
+                                },
+                                LiquidMenuItemSpec(Icons.Rounded.Star, "Replay Welcome") {
+                                    menuOpen = false; onReplayWelcome()
+                                }
+                            )
+                        )
                     }
                 }
             }

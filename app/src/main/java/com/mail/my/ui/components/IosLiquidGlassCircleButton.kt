@@ -183,8 +183,8 @@ fun IosLiquidGlassCircleButton(
                     activeAnimJob = scope.launch {
                         launch {
                             pressScaleAnim.animateTo(
-                                targetValue = if (dragEnabled) 1.15f else 0.94f,
-                                animationSpec = spring(dampingRatio = 0.58f, stiffness = 540f)
+                                targetValue = if (dragEnabled) 1.12f else 0.95f,
+                                animationSpec = spring(dampingRatio = 0.76f, stiffness = 480f)
                             )
                         }
                         launch {
@@ -239,8 +239,8 @@ fun IosLiquidGlassCircleButton(
                         activeAnimJob?.cancel()
                         activeAnimJob = scope.launch {
                             val releaseSpring = spring<Float>(
-                                dampingRatio = 0.55f,
-                                stiffness = 380f
+                                dampingRatio = 0.78f,
+                                stiffness = 400f
                             )
                             launch { pressScaleAnim.animateTo(1f, releaseSpring) }
                             if (dragEnabled || offsetXAnim.value != 0f || offsetYAnim.value != 0f) {

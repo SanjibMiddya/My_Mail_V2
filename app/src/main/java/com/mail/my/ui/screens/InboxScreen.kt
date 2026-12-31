@@ -5,7 +5,11 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
@@ -98,6 +102,8 @@ import com.mail.my.ui.components.IosLiquidGlassCircleButton
 import com.mail.my.ui.components.IosLiquidGlassMorphMenu
 import com.mail.my.ui.components.IosLiquidGlassPill
 import com.mail.my.ui.components.IosLiquidGlassSegmentedControl
+import com.mail.my.ui.components.LiquidMenuColumn
+import com.mail.my.ui.components.LiquidMenuItemSpec
 import com.mail.my.ui.components.IosProgressiveBottomBlur
 import com.mail.my.ui.components.IosProgressiveStatusBarBlur
 import com.mail.my.ui.components.IosPullToRefreshBox
@@ -380,33 +386,30 @@ fun InboxScreen(
                             targetCornerRadiusDp = 22.dp,
                             horizontalAlignment = MorphMenuAlignment.End
                         ) { _ ->
-                            Column(modifier = Modifier.width(220.dp).padding(vertical = 6.dp)) {
-                                MorphMenuActionRow(Icons.Rounded.Refresh, "Sync Mail Now") {
-                                    menuOpen = false
-                                    scope.launch {
-                                        isRefreshing = true
-                                        delay(800)
-                                        isRefreshing = false
+                            LiquidMenuColumn(
+                                items = listOf(
+                                    LiquidMenuItemSpec(Icons.Rounded.Refresh, "Sync Mail Now") {
+                                        menuOpen = false
+                                        scope.launch {
+                                            isRefreshing = true
+                                            delay(800)
+                                            isRefreshing = false
+                                        }
+                                    },
+                                    LiquidMenuItemSpec(Icons.Rounded.MarkEmailRead, "Mark All as Read") {
+                                        menuOpen = false
+                                        onMarkAllRead()
+                                    },
+                                    LiquidMenuItemSpec(Icons.Rounded.AutoAwesome, "Switch Theme") {
+                                        menuOpen = false
+                                        onToggleTheme()
+                                    },
+                                    LiquidMenuItemSpec(Icons.Rounded.Settings, "Settings", dividerBefore = true) {
+                                        menuOpen = false
+                                        onOpenSettings()
                                     }
-                                }
-                                MorphMenuActionRow(Icons.Rounded.MarkEmailRead, "Mark All as Read") {
-                                    menuOpen = false
-                                    onMarkAllRead()
-                                }
-                                MorphMenuActionRow(Icons.Rounded.AutoAwesome, "Switch Theme") {
-                                    menuOpen = false
-                                    onToggleTheme()
-                                }
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                                    thickness = 0.5.dp,
-                                    color = colors.separator
                                 )
-                                MorphMenuActionRow(Icons.Rounded.Settings, "Settings") {
-                                    menuOpen = false
-                                    onOpenSettings()
-                                }
-                            }
+                            )
                         }
                     }
                 }
@@ -552,18 +555,7 @@ fun InboxScreen(
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                 }
-                                if (searchQuery.isNotEmpty()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(22.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.label.copy(alpha = 0.16f))
-                                            .clickable { searchQuery = "" },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = colors.label, modifier = Modifier.size(14.dp))
-                                    }
-                                }
+
                             } else {
                                 Text(
                                     text = "Search",
@@ -573,6 +565,24 @@ fun InboxScreen(
                                 )
                             }
                         }
+                    }
+
+                    // Animated `pinch_right` Crystal Clear-Query Droplet (splits smoothly out when typing!)
+                    AnimatedVisibility(
+                        visible = searchOpen && searchQuery.isNotEmpty(),
+                        enter = expandHorizontally(animationSpec = spring(dampingRatio = 0.76f, stiffness = 420f)) + scaleIn(initialScale = 0.45f) + fadeIn(),
+                        exit = shrinkHorizontally(animationSpec = spring(dampingRatio = 0.85f, stiffness = 480f)) + scaleOut(targetScale = 0.45f) + fadeOut()
+                    ) {
+                        IosLiquidGlassCircleButton(
+                            icon = Icons.Rounded.Close,
+                            contentDescription = "Clear search text",
+                            onClick = { searchQuery = "" },
+                            backdrop = listBackdrop,
+                            hazeState = screenHaze,
+                            size = 40.dp,
+                            iconSize = 18.dp,
+                            iconTint = colors.blue
+                        )
                     }
 
                     IosLiquidGlassCircleButton(

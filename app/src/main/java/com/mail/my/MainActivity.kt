@@ -25,6 +25,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.MarkEmailRead
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalConfiguration
@@ -58,7 +66,9 @@ import com.mail.my.data.settings.GlassSurfaceOpticalTuning
 import com.mail.my.data.settings.GlassSurfaceStyle
 import com.mail.my.data.settings.LiquidGlassConfig
 import com.mail.my.data.settings.ThemeMode
+import com.mail.my.ui.components.GlassToastItem
 import com.mail.my.ui.components.IosLiquidGlassMorphMenuHost
+import com.mail.my.ui.components.LiquidGlassToastHost
 import com.mail.my.ui.components.rememberIosMorphMenuController
 import com.mail.my.ui.screens.ComposeSheet
 import com.mail.my.ui.screens.InboxScreen
@@ -74,6 +84,7 @@ import com.mail.my.ui.shaders.welcomeWaveRevealEffect
 import com.mail.my.ui.theme.AppTheme
 import com.mail.my.ui.theme.LocalLiquidGlassConfig
 import com.mail.my.ui.theme.LocalScreenBackdrop
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -131,7 +142,7 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
 
     SideEffect { onStatusBarStyle(isDark) }
 
-    // Calibrated Core Liquid Glass defaults (crystal refraction + crisp legibility in Dark & Light)
+    // Calibrated Core Liquid Glass defaults
     var glassStyle by remember { mutableStateOf(GlassSurfaceStyle.LIQUID_GLASS) }
     var interactiveDrag by remember { mutableStateOf(true) }
     var liveBlurDp by remember { mutableFloatStateOf(7.0f) }
@@ -141,21 +152,34 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
     var auroraEnabled by remember { mutableStateOf(false) }
     var auroraPalette by remember { mutableStateOf(AuroraPalette.COLORFUL) }
 
-    // Button-anchored Distortion Wave state (only runs on deliberate actions: Theme Switch & Settings Wave Test!)
+    // Top-to-Bottom Theme Sweep & Wave state
     var waveTriggerId by remember { mutableIntStateOf(0) }
-    var activeWaveType by remember { mutableStateOf(DistortionWaveType.RING) }
+    var activeWaveType by remember { mutableStateOf(DistortionWaveType.VERTICAL) }
     var waveOriginPx by remember { mutableStateOf<Offset?>(null) }
     val waveProgressAnim = remember { Animatable(0f) }
 
-    // True Radial Wave Reveal state for Welcome -> Inbox transition!
+    // Welcome -> Inbox True Radial Wave Reveal state
     var showWelcome by remember { mutableStateOf(true) }
     var revealingWelcome by remember { mutableStateOf(false) }
     var welcomeRevealOriginPx by remember { mutableStateOf<Offset?>(null) }
     val welcomeRevealAnim = remember { Animatable(0f) }
 
+    // Stacked Liquid Glass Toast queue
+    var toasts by remember { mutableStateOf(listOf<GlassToastItem>()) }
+    val showToast: (String, ImageVector, Color) -> Unit = { msg, icon, accent ->
+        val item = GlassToastItem(id = System.nanoTime(), message = msg, icon = icon, accent = accent)
+        toasts = (toasts + item).takeLast(4)
+    }
+
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val cfg = LocalConfiguration.current
+    val screenW = with(density) { cfg.screenWidthDp.dp.toPx() }.coerceAtLeast(1f)
+    val screenH = with(density) { cfg.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
+
     LaunchedEffect(waveTriggerId) {
         if (waveTriggerId > 0) {
-            val durationMs = if (activeWaveType == DistortionWaveType.RING) 1550 else 1450
+            val durationMs = if (activeWaveType == DistortionWaveType.VERTICAL) 1180 else 1420
             waveProgressAnim.snapTo(0f)
             waveProgressAnim.animateTo(
                 targetValue = 1f,
@@ -169,6 +193,16 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
         activeWaveType = type
         waveOriginPx = origin
         waveTriggerId += 1
+    }
+
+    // Authentic `6884.mp4` Top-to-Bottom Theme Sweep: starts the luminous violet-blue-magenta wave
+    // from top -> bottom and switches the theme smoothly right as the wave crest sweeps across!
+    val switchThemeWithTopSweep: (ThemeMode) -> Unit = { nextMode ->
+        fireWave(DistortionWaveType.VERTICAL, Offset(screenW * 0.5f, 0f))
+        scope.launch {
+            delay(230L)
+            themeMode = nextMode
+        }
     }
 
     val customTuning = remember(liveBlurDp, liveRefractionDp, liveTintAlpha) {
@@ -247,12 +281,6 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
         messages.firstOrNull { it.id == openMessageId }
     }
 
-    val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
-    val cfg = LocalConfiguration.current
-    val screenW = with(density) { cfg.screenWidthDp.dp.toPx() }.coerceAtLeast(1f)
-    val screenH = with(density) { cfg.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
-
     val launchWelcomeReveal: (Offset) -> Unit = { origin ->
         if (!revealingWelcome) {
             inboxOpen = true
@@ -262,7 +290,7 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                 welcomeRevealAnim.snapTo(0f)
                 welcomeRevealAnim.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(durationMillis = 1280, easing = LinearEasing)
+                    animationSpec = tween(durationMillis = 1220, easing = LinearEasing)
                 )
                 showWelcome = false
                 revealingWelcome = false
@@ -398,16 +426,20 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                                         },
                                         onToggleRead = { id ->
                                             messages = messages.map { if (it.id == id) it.copy(isUnread = !it.isUnread) else it }
+                                            showToast("Updated read status", Icons.Rounded.MarkEmailRead, Color(0xFF0A84FF))
                                         },
                                         onToggleFlag = { id ->
                                             messages = messages.map { if (it.id == id) it.copy(isFlagged = !it.isFlagged) else it }
+                                            showToast("Flag updated", Icons.Rounded.Flag, Color(0xFFFF9F0A))
                                         },
                                         onTrash = { id ->
                                             messages = messages.filterNot { it.id == id }
                                             if (openMessageId == id) openMessageId = null
+                                            showToast("Moved to Trash", Icons.Rounded.DeleteOutline, Color(0xFFFF453A))
                                         },
                                         onMarkAllRead = {
                                             messages = messages.map { it.copy(isUnread = false) }
+                                            showToast("All messages marked as read", Icons.Rounded.CheckCircle, Color(0xFF30D158))
                                         },
                                         onCompose = {
                                             composeReplyTo = ""
@@ -416,9 +448,13 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                                         },
                                         onOpenSettings = { showSettings = true },
                                         onToggleTheme = {
-                                            themeMode = if (isDark) ThemeMode.LIGHT else ThemeMode.DARK
-                                            // Anchor ring wave cleanly to the top-right `•••` menu area
-                                            fireWave(DistortionWaveType.RING, Offset(screenW * 0.88f, screenH * 0.10f))
+                                            val next = if (isDark) ThemeMode.LIGHT else ThemeMode.DARK
+                                            switchThemeWithTopSweep(next)
+                                            showToast(
+                                                if (next == ThemeMode.DARK) "Switched to Dark Mode" else "Switched to Light Mode",
+                                                Icons.Rounded.AutoAwesome,
+                                                Color(0xFFBF5AF2)
+                                            )
                                         }
                                     )
 
@@ -481,11 +517,13 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                                         onToggleFlag = {
                                             val id = openMessage.id
                                             messages = messages.map { if (it.id == id) it.copy(isFlagged = !it.isFlagged) else it }
+                                            showToast("Flag updated", Icons.Rounded.Flag, Color(0xFFFF9F0A))
                                         },
                                         onDelete = {
                                             val id = openMessage.id
                                             messages = messages.filterNot { it.id == id }
                                             openMessageId = null
+                                            showToast("Moved to Trash", Icons.Rounded.DeleteOutline, Color(0xFFFF453A))
                                         }
                                     )
 
@@ -526,7 +564,7 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                             }
                         }
 
-                        // Welcome Overlay Layer (dissolves radially via WELCOME_REVEAL_AGSL right into live Inbox!)
+                        // Clean Minimal Welcome Overlay (radially dissolves into live Inbox!)
                         if (showWelcome) {
                             Box(
                                 modifier = Modifier
@@ -540,10 +578,6 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                             ) {
                                 WelcomeScreen(
                                     isDark = isDark,
-                                    onToggleThemeFromOrigin = { btnOrigin ->
-                                        themeMode = if (isDark) ThemeMode.LIGHT else ThemeMode.DARK
-                                        fireWave(DistortionWaveType.RING, btnOrigin)
-                                    },
                                     onEnterInboxFromOrigin = { sliderEndOrigin ->
                                         launchWelcomeReveal(sliderEndOrigin)
                                     }
@@ -583,6 +617,7 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                                 )
                                 messages = listOf(newItem) + messages
                                 showCompose = false
+                                showToast("Message sent", Icons.AutoMirrored.Rounded.Send, Color(0xFF0A84FF))
                             }
                         )
                     }
@@ -600,9 +635,8 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                     ) {
                         SettingsSheet(
                             themeMode = themeMode,
-                            onThemeModeChange = {
-                                themeMode = it
-                                fireWave(DistortionWaveType.RING, Offset(screenW * 0.5f, screenH * 0.18f))
+                            onThemeModeChange = { nextMode ->
+                                switchThemeWithTopSweep(nextMode)
                             },
                             glassStyle = glassStyle,
                             onGlassStyleChange = { glassStyle = it },
@@ -621,7 +655,7 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                             onTriggerWave = { wt ->
                                 val origin = when (wt) {
                                     DistortionWaveType.RING -> Offset(screenW * 0.5f, screenH * 0.72f)
-                                    DistortionWaveType.VERTICAL -> Offset(screenW * 0.5f, screenH)
+                                    DistortionWaveType.VERTICAL -> Offset(screenW * 0.5f, 0f)
                                     DistortionWaveType.HORIZONTAL -> Offset(0f, screenH * 0.5f)
                                 }
                                 fireWave(wt, origin)
@@ -635,7 +669,13 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                     }
                 }
 
-                // 7-Lump OKLab Saturated Aurora Rim + Anchored Twinkling Particles
+                // Stacked Floating iOS 27 Liquid Glass Toasts
+                LiquidGlassToastHost(
+                    toasts = toasts,
+                    onDismiss = { id -> toasts = toasts.filterNot { it.id == id } }
+                )
+
+                // Tight 7-Lump OKLab Aurora Rim + Starry Wave Particles
                 val activeParticleProg = if (revealingWelcome) welcomeRevealAnim.value else waveProgressAnim.value
                 val activeParticleType = if (revealingWelcome) DistortionWaveType.RING else activeWaveType
                 val activeParticleOrigin = if (revealingWelcome) welcomeRevealOriginPx else waveOriginPx
