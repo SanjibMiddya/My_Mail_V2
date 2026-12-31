@@ -50,10 +50,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.mail.my.ui.components.IosLiquidGlassCircleButton
 import com.mail.my.ui.theme.IosFontFamily
 import com.mail.my.ui.theme.LocalAppColors
-import com.mail.my.ui.theme.LocalScreenBackdrop
+import com.mail.my.ui.theme.LocalLiquidGlassConfig
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -66,7 +68,8 @@ fun WelcomeScreen(
     onEnterInbox: () -> Unit
 ) {
     val colors = LocalAppColors.current
-    val backdrop = LocalScreenBackdrop.current
+    val glassConfig = LocalLiquidGlassConfig.current
+    val welcomeBackdrop = rememberLayerBackdrop()
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -83,81 +86,71 @@ fun WelcomeScreen(
 
     val maxDragPx = (trackWidthPx - thumbSizePx - thumbPadPx * 2f).coerceAtLeast(1f)
     val bg = if (isDark) Color(0xFF000000) else Color(0xFFFFFFFF)
+    val railColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(bg)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        val railColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
-        Box(Modifier.align(Alignment.CenterStart).padding(start = 16.dp).width(0.75.dp).fillMaxSize().background(railColor))
-        Box(Modifier.align(Alignment.CenterEnd).padding(end = 16.dp).width(0.75.dp).fillMaxSize().background(railColor))
-
-        Column(
+    Box(modifier = Modifier.fillMaxSize().background(bg)) {
+        // Sibling 1: Captured background + architectural rails + hero + slide track (NEVER contains drawBackdrop)
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 26.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFF0A84FF), Color(0xFF5E5CE6))
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Mail,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = "My Mail",
-                            fontFamily = IosFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 16.sp,
-                            color = colors.label
-                        )
-                        Text(
-                            text = "v2.0 Native Compose",
-                            fontFamily = IosFontFamily,
-                            fontSize = 11.5.sp,
-                            color = colors.secondaryLabel
-                        )
-                    }
-                }
-
-                IosLiquidGlassCircleButton(
-                    icon = if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                    contentDescription = "Toggle theme",
-                    onClick = onToggleTheme,
-                    backdrop = backdrop,
-                    size = 40.dp,
-                    iconSize = 19.dp,
-                    iconTint = colors.label
+                .then(
+                    if (glassConfig.needsButtonsLiveBackdrop) Modifier.layerBackdrop(welcomeBackdrop)
+                    else Modifier
                 )
+                .background(bg)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            Box(Modifier.align(Alignment.CenterStart).padding(start = 16.dp).width(0.75.dp).fillMaxSize().background(railColor))
+            Box(Modifier.align(Alignment.CenterEnd).padding(end = 16.dp).width(0.75.dp).fillMaxSize().background(railColor))
+
+            // Brand header (left)
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(horizontal = 26.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            Brush.linearGradient(listOf(Color(0xFF0A84FF), Color(0xFF5E5CE6)))
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Mail,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column {
+                    Text(
+                        text = "My Mail",
+                        fontFamily = IosFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 16.sp,
+                        color = colors.label
+                    )
+                    Text(
+                        text = "v2.0 Native Compose",
+                        fontFamily = IosFontFamily,
+                        fontSize = 11.5.sp,
+                        color = colors.secondaryLabel
+                    )
+                }
             }
 
+            // Center hero + Slide to Explore
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .fillMaxWidth()
+                    .padding(horizontal = 26.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
@@ -266,30 +259,50 @@ fun WelcomeScreen(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "My Mail · Native Engine",
-                    fontFamily = IosFontFamily,
-                    fontSize = 12.5.sp,
-                    color = colors.secondaryLabel
-                )
-                IosLiquidGlassCircleButton(
-                    icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = "Skip",
-                    onClick = {
-                        onTriggerWave()
-                        onEnterInbox()
-                    },
-                    backdrop = backdrop,
-                    size = 38.dp,
-                    iconSize = 20.dp,
-                    iconTint = colors.blue
-                )
-            }
+            // Bottom footer caption
+            Text(
+                text = "My Mail · Native Engine",
+                fontFamily = IosFontFamily,
+                fontSize = 12.5.sp,
+                color = colors.secondaryLabel,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(horizontal = 26.dp, vertical = 22.dp)
+            )
+        }
+
+        // Sibling 2: Floating Liquid Glass Controls (OUTSIDE layerBackdrop — zero RenderNode cycle!)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 26.dp, vertical = 14.dp)
+        ) {
+            IosLiquidGlassCircleButton(
+                icon = if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                contentDescription = "Toggle theme",
+                onClick = onToggleTheme,
+                backdrop = welcomeBackdrop,
+                size = 40.dp,
+                iconSize = 19.dp,
+                iconTint = colors.label,
+                modifier = Modifier.align(Alignment.TopEnd)
+            )
+
+            IosLiquidGlassCircleButton(
+                icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = "Skip",
+                onClick = {
+                    onTriggerWave()
+                    onEnterInbox()
+                },
+                backdrop = welcomeBackdrop,
+                size = 38.dp,
+                iconSize = 20.dp,
+                iconTint = colors.blue,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = 4.dp)
+            )
         }
     }
 }

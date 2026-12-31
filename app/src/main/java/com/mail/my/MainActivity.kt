@@ -46,6 +46,7 @@ import com.mail.my.data.settings.GlassSurfaceStyle
 import com.mail.my.data.settings.LiquidGlassConfig
 import com.mail.my.data.settings.ThemeMode
 import com.mail.my.ui.components.IosLiquidGlassMorphMenuHost
+import com.mail.my.ui.components.rememberIosMorphMenuController
 import com.mail.my.ui.screens.ComposeSheet
 import com.mail.my.ui.screens.InboxScreen
 import com.mail.my.ui.screens.MailboxesScreen
@@ -57,7 +58,6 @@ import com.mail.my.ui.shaders.LocalHazeState
 import com.mail.my.ui.theme.AppTheme
 import com.mail.my.ui.theme.LocalLiquidGlassConfig
 import com.mail.my.ui.theme.LocalScreenBackdrop
-import dev.chrisbanes.haze.rememberHazeState
 
 class MainActivity : ComponentActivity() {
 
@@ -228,20 +228,24 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
     val screenW = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
 
     AppTheme(darkTheme = isDark) {
-        val hazeState = rememberHazeState()
-        val screenBackdrop = rememberLayerBackdrop()
+        val morphController = rememberIosMorphMenuController()
+        // Dedicated morph menu backdrop — NEVER passed into descendants of Box(layerBackdrop(morphBackdrop))!
+        val morphBackdrop = rememberLayerBackdrop()
 
         CompositionLocalProvider(
             LocalLiquidGlassConfig provides effectiveGlass,
-            LocalScreenBackdrop provides screenBackdrop,
-            LocalHazeState provides if (effectiveGlass.needsScreenHazeSource) hazeState else null
+            LocalScreenBackdrop provides null,
+            LocalHazeState provides null
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black)
             ) {
-                IosLiquidGlassMorphMenuHost(backdrop = screenBackdrop) {
+                IosLiquidGlassMorphMenuHost(
+                    backdrop = morphBackdrop,
+                    controller = morphController
+                ) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -252,7 +256,13 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                                 translationY = recession * 26f
                             }
                             .clip(RoundedCornerShape((recession * 26f).dp))
-                            .layerBackdrop(screenBackdrop)
+                            .then(
+                                if (morphController.isActive && effectiveGlass.needsPopupsLiveBackdrop) {
+                                    Modifier.layerBackdrop(morphBackdrop)
+                                } else {
+                                    Modifier
+                                }
+                            )
                     ) {
                         if (showWelcome) {
                             WelcomeScreen(

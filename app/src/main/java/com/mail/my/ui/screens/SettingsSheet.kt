@@ -30,6 +30,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.mail.my.data.settings.AuroraPalette
 import com.mail.my.data.settings.GlassSurfaceStyle
 import com.mail.my.data.settings.ThemeMode
@@ -39,7 +41,7 @@ import com.mail.my.ui.components.IosLiquidGlassSlider
 import com.mail.my.ui.components.IosLiquidGlassSwitch
 import com.mail.my.ui.theme.IosFontFamily
 import com.mail.my.ui.theme.LocalAppColors
-import com.mail.my.ui.theme.LocalScreenBackdrop
+import com.mail.my.ui.theme.LocalLiquidGlassConfig
 
 @Composable
 fun SettingsSheet(
@@ -64,7 +66,8 @@ fun SettingsSheet(
     onDismiss: () -> Unit
 ) {
     val colors = LocalAppColors.current
-    val backdrop = LocalScreenBackdrop.current
+    val glassConfig = LocalLiquidGlassConfig.current
+    val sheetBackdrop = rememberLayerBackdrop()
     val sheetBg = if (colors.isDark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7)
     val cardBg = if (colors.isDark) Color(0xFF2C2C2E) else Color(0xFFFFFFFF)
 
@@ -82,155 +85,158 @@ fun SettingsSheet(
             )
             .navigationBarsPadding()
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Settings",
-                    fontFamily = IosFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 24.sp,
-                    color = colors.label
-                )
-                IosLiquidGlassCircleButton(
-                    icon = Icons.Rounded.Close,
-                    contentDescription = "Close Settings",
-                    onClick = onDismiss,
-                    backdrop = backdrop,
-                    size = 38.dp,
-                    iconSize = 19.dp,
-                    iconTint = colors.label
-                )
-            }
+        // Sibling 1: Scrollable settings content captured into sheetBackdrop
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (glassConfig.needsButtonsLiveBackdrop) Modifier.layerBackdrop(sheetBackdrop) else Modifier)
+                .background(sheetBg)
+                .verticalScroll(rememberScrollState())
+                .padding(top = 66.dp, start = 16.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            SettingsSectionLabel("APPEARANCE")
+            IosLiquidGlassSegmentedControl(
+                items = ThemeMode.entries.map { it.displayName },
+                selectedIndex = themeMode.ordinal,
+                onSelectIndex = { onThemeModeChange(ThemeMode.entries[it]) },
+                modifier = Modifier.fillMaxWidth(),
+                height = 42.dp
+            )
+
+            SettingsSectionLabel("LIQUID GLASS ENGINE")
+            IosLiquidGlassSegmentedControl(
+                items = GlassSurfaceStyle.entries.map { it.displayName },
+                selectedIndex = glassStyle.ordinal,
+                onSelectIndex = { onGlassStyleChange(GlassSurfaceStyle.entries[it]) },
+                modifier = Modifier.fillMaxWidth(),
+                height = 42.dp
+            )
 
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(cardBg)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                SettingsSectionLabel("APPEARANCE")
-                IosLiquidGlassSegmentedControl(
-                    items = ThemeMode.entries.map { it.displayName },
-                    selectedIndex = themeMode.ordinal,
-                    onSelectIndex = { onThemeModeChange(ThemeMode.entries[it]) },
-                    modifier = Modifier.fillMaxWidth(),
-                    height = 42.dp
+                SettingsSwitchRow(
+                    label = "Interactive Droplet Pull",
+                    subtitle = "Water-drop jelly drag on glass pills & buttons",
+                    checked = interactiveDrag,
+                    onCheckedChange = onInteractiveDragChange
                 )
+                HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
 
-                SettingsSectionLabel("LIQUID GLASS ENGINE")
-                IosLiquidGlassSegmentedControl(
-                    items = GlassSurfaceStyle.entries.map { it.displayName },
-                    selectedIndex = glassStyle.ordinal,
-                    onSelectIndex = { onGlassStyleChange(GlassSurfaceStyle.entries[it]) },
-                    modifier = Modifier.fillMaxWidth(),
-                    height = 42.dp
-                )
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(cardBg)
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    SettingsSwitchRow(
-                        label = "Interactive Droplet Pull",
-                        subtitle = "Water-drop jelly drag on glass pills & buttons",
-                        checked = interactiveDrag,
-                        onCheckedChange = onInteractiveDragChange
-                    )
-                    HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
-
-                    SettingsSliderRow("Glass Blur", "${liveBlurDp.toInt()} dp", liveBlurDp, 0f..20f, onLiveBlurChange)
-                    SettingsSliderRow("Lens Refraction", "${liveRefractionDp.toInt()} dp", liveRefractionDp, 4f..42f, onLiveRefractionChange)
-                    SettingsSliderRow("Surface Tint", "${(liveTintAlpha * 100).toInt()}%", liveTintAlpha, 0.04f..0.60f, onLiveTintChange)
-                }
-
-                SettingsSectionLabel("AMBIENT AURORA & MOTION")
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(cardBg)
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    SettingsSwitchRow(
-                        label = "Saturated Aurora Rim",
-                        subtitle = "120Hz Android 13+ AGSL glowing rim across the app",
-                        checked = auroraEnabled,
-                        onCheckedChange = onAuroraEnabledChange
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        AuroraPalette.entries.forEach { pal ->
-                            val active = pal == auroraPalette
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(34.dp)
-                                    .clip(CircleShape)
-                                    .background(if (active) Color(pal.accentHex) else colors.fill)
-                                    .clickable { onAuroraPaletteChange(pal) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = pal.displayName,
-                                    fontFamily = IosFontFamily,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 11.5.sp,
-                                    color = if (active) Color.White else colors.label,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(colors.blue)
-                                .clickable(onClick = onTriggerWave),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("Test Radial Wave", fontFamily = IosFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Color.White)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(colors.fill)
-                                .clickable {
-                                    onDismiss()
-                                    onReplayWelcome()
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("Replay Welcome", fontFamily = IosFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = colors.blue)
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(24.dp))
+                SettingsSliderRow("Glass Blur", "${liveBlurDp.toInt()} dp", liveBlurDp, 0f..20f, onLiveBlurChange)
+                SettingsSliderRow("Lens Refraction", "${liveRefractionDp.toInt()} dp", liveRefractionDp, 4f..42f, onLiveRefractionChange)
+                SettingsSliderRow("Surface Tint", "${(liveTintAlpha * 100).toInt()}%", liveTintAlpha, 0.04f..0.60f, onLiveTintChange)
             }
+
+            SettingsSectionLabel("AMBIENT AURORA & MOTION")
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(cardBg)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                SettingsSwitchRow(
+                    label = "Saturated Aurora Rim",
+                    subtitle = "120Hz Android 13+ AGSL glowing rim across the app",
+                    checked = auroraEnabled,
+                    onCheckedChange = onAuroraEnabledChange
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AuroraPalette.entries.forEach { pal ->
+                        val active = pal == auroraPalette
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .clip(CircleShape)
+                                .background(if (active) Color(pal.accentHex) else colors.fill)
+                                .clickable { onAuroraPaletteChange(pal) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = pal.displayName,
+                                fontFamily = IosFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.5.sp,
+                                color = if (active) Color.White else colors.label,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.blue)
+                            .clickable(onClick = onTriggerWave),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Test Radial Wave", fontFamily = IosFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Color.White)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.fill)
+                            .clickable {
+                                onDismiss()
+                                onReplayWelcome()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Replay Welcome", fontFamily = IosFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = colors.blue)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+        }
+
+        // Sibling 2: Floating Liquid Glass Header (OUTSIDE layerBackdrop!)
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Settings",
+                fontFamily = IosFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 24.sp,
+                color = colors.label
+            )
+            IosLiquidGlassCircleButton(
+                icon = Icons.Rounded.Close,
+                contentDescription = "Close Settings",
+                onClick = onDismiss,
+                backdrop = sheetBackdrop,
+                size = 38.dp,
+                iconSize = 19.dp,
+                iconTint = colors.label
+            )
         }
     }
 }

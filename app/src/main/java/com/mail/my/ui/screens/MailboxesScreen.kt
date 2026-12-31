@@ -55,6 +55,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.mail.my.data.model.MailAccount
 import com.mail.my.data.model.MailItem
 import com.mail.my.ui.components.IosLiquidGlassCircleButton
@@ -65,11 +67,11 @@ import com.mail.my.ui.components.IosProgressiveStatusBarBlur
 import com.mail.my.ui.components.MorphMenuAlignment
 import com.mail.my.ui.components.morphMenuAnchor
 import com.mail.my.ui.components.rememberIosMorphMenuAnchor
-import com.mail.my.ui.shaders.LocalHazeState
 import com.mail.my.ui.theme.IosFontFamily
 import com.mail.my.ui.theme.LocalAppColors
-import com.mail.my.ui.theme.LocalScreenBackdrop
+import com.mail.my.ui.theme.LocalLiquidGlassConfig
 import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 
 @Composable
 fun MailboxesScreen(
@@ -81,8 +83,9 @@ fun MailboxesScreen(
     onReplayWelcome: () -> Unit
 ) {
     val colors = LocalAppColors.current
-    val backdrop = LocalScreenBackdrop.current
-    val hazeState = LocalHazeState.current
+    val glassConfig = LocalLiquidGlassConfig.current
+    val listBackdrop = rememberLayerBackdrop()
+    val screenHaze = rememberHazeState()
     val listState = rememberLazyListState()
     var editMode by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -101,11 +104,14 @@ fun MailboxesScreen(
     val attCount = messages.count { it.hasAttachments }
 
     Box(modifier = Modifier.fillMaxSize().background(groupedBg)) {
+        // Sibling 1: Scrollable Mailboxes list captured for Backdrop & Haze
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (hazeState != null) Modifier.hazeSource(hazeState) else Modifier),
+                .then(if (glassConfig.needsScreenHazeSource) Modifier.hazeSource(screenHaze) else Modifier)
+                .then(if (glassConfig.needsButtonsLiveBackdrop) Modifier.layerBackdrop(listBackdrop) else Modifier)
+                .background(groupedBg),
             contentPadding = PaddingValues(top = 104.dp, bottom = 112.dp, start = 16.dp, end = 16.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
@@ -222,9 +228,10 @@ fun MailboxesScreen(
             }
         }
 
-        if (hazeState != null) {
-            IosProgressiveStatusBarBlur(hazeState = hazeState, modifier = Modifier.align(Alignment.TopCenter))
-            IosProgressiveBottomBlur(hazeState = hazeState, modifier = Modifier.align(Alignment.BottomCenter))
+        // Sibling 2: Progressive Blurs + Floating Liquid Glass Chrome (OUTSIDE layerBackdrop!)
+        if (glassConfig.needsScreenHazeSource) {
+            IosProgressiveStatusBarBlur(hazeState = screenHaze, modifier = Modifier.align(Alignment.TopCenter))
+            IosProgressiveBottomBlur(hazeState = screenHaze, modifier = Modifier.align(Alignment.BottomCenter))
         }
 
         Row(
@@ -237,8 +244,8 @@ fun MailboxesScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             IosLiquidGlassPill(
-                backdrop = backdrop,
-                hazeState = hazeState,
+                backdrop = listBackdrop,
+                hazeState = screenHaze,
                 height = 40.dp,
                 cornerRadius = 20.dp,
                 onClick = { editMode = !editMode }
@@ -268,8 +275,8 @@ fun MailboxesScreen(
                     icon = Icons.Rounded.Settings,
                     contentDescription = "Settings",
                     onClick = onOpenSettings,
-                    backdrop = backdrop,
-                    hazeState = hazeState,
+                    backdrop = listBackdrop,
+                    hazeState = screenHaze,
                     size = 40.dp,
                     iconSize = 20.dp,
                     iconTint = colors.label
@@ -281,8 +288,8 @@ fun MailboxesScreen(
                         contentDescription = "More",
                         onClick = { menuOpen = true },
                         modifier = Modifier.morphMenuAnchor(menuAnchor),
-                        backdrop = backdrop,
-                        hazeState = hazeState,
+                        backdrop = listBackdrop,
+                        hazeState = screenHaze,
                         size = 40.dp,
                         iconSize = 21.dp,
                         iconTint = colors.label
@@ -328,8 +335,8 @@ fun MailboxesScreen(
                 icon = Icons.Rounded.Edit,
                 contentDescription = "Compose",
                 onClick = onCompose,
-                backdrop = backdrop,
-                hazeState = hazeState,
+                backdrop = listBackdrop,
+                hazeState = screenHaze,
                 size = 46.dp,
                 iconSize = 21.dp,
                 iconTint = colors.label

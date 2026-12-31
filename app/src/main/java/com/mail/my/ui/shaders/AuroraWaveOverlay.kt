@@ -69,7 +69,6 @@ half4 main(float2 fragCoord) {
   float u = angle / (2.0 * PI) + uTime * 0.14;
   float3 col = samplePalette(u + inset * 0.0008);
 
-  // Boost perceptual saturation so Aurora glows richly on AMOLED dark & crisp light
   float luma = dot(col, float3(0.2126, 0.7152, 0.0722));
   col = clamp(mix(float3(luma), col, 1.48), 0.0, 1.0);
 
@@ -80,7 +79,8 @@ half4 main(float2 fragCoord) {
     float waveMod = 0.78 + 0.22 * sin(angle * 3.0 - uTime * 2.4) + 0.14 * cos(angle * 5.0 + uTime * 1.7);
     float bandW = minDim * 0.075 * max(waveMod, 0.45);
     float k = inset / max(bandW, 8.0);
-    float glow = exp(-k * k) * smoothstep(bandW * 3.0, bandW * 0.3, inset);
+    float outerFade = 1.0 - smoothstep(bandW * 0.3, bandW * 3.0, inset);
+    float glow = exp(-k * k) * outerFade;
     float hair = 1.0 - smoothstep(1.2, 4.2, inset);
     float breath = 0.88 + 0.12 * sin(uTime * 1.6);
     float rimA = clamp((glow * 0.74 + hair * 0.88) * uStrength * breath, 0.0, 1.0);
@@ -176,8 +176,15 @@ fun AuroraWaveOverlay(
         label = "aurora_phase"
     )
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        val shader = remember { RuntimeShader(AURORA_RIM_AGSL) }
+    val shader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { RuntimeShader(AURORA_RIM_AGSL) }.getOrNull()
+        } else {
+            null
+        }
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
         val cols = remember(palette) { paletteColors(palette) }
         Canvas(modifier = modifier.fillMaxSize()) {
             if (size.width < 2f || size.height < 2f) return@Canvas

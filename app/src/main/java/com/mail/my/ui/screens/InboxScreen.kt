@@ -89,6 +89,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.mail.my.data.model.MailCategory
 import com.mail.my.data.model.MailItem
 import com.mail.my.data.model.SearchField
@@ -102,11 +104,11 @@ import com.mail.my.ui.components.IosPullToRefreshBox
 import com.mail.my.ui.components.MorphMenuAlignment
 import com.mail.my.ui.components.morphMenuAnchor
 import com.mail.my.ui.components.rememberIosMorphMenuAnchor
-import com.mail.my.ui.shaders.LocalHazeState
 import com.mail.my.ui.theme.IosFontFamily
 import com.mail.my.ui.theme.LocalAppColors
-import com.mail.my.ui.theme.LocalScreenBackdrop
+import com.mail.my.ui.theme.LocalLiquidGlassConfig
 import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -127,8 +129,9 @@ fun InboxScreen(
     onToggleTheme: () -> Unit
 ) {
     val colors = LocalAppColors.current
-    val backdrop = LocalScreenBackdrop.current
-    val hazeState = LocalHazeState.current
+    val glassConfig = LocalLiquidGlassConfig.current
+    val listBackdrop = rememberLayerBackdrop()
+    val screenHaze = rememberHazeState()
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -182,6 +185,7 @@ fun InboxScreen(
     val bg = if (colors.isDark) Color(0xFF000000) else Color(0xFFFFFFFF)
 
     Box(modifier = Modifier.fillMaxSize().background(bg)) {
+        // Sibling 1: Scrollable Inbox list captured into listBackdrop & screenHaze
         IosPullToRefreshBox(
             isRefreshing = isRefreshing,
             onRefresh = {
@@ -194,7 +198,9 @@ fun InboxScreen(
             isFullBleedUnderStatusBar = true,
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (hazeState != null) Modifier.hazeSource(hazeState) else Modifier)
+                .then(if (glassConfig.needsScreenHazeSource) Modifier.hazeSource(screenHaze) else Modifier)
+                .then(if (glassConfig.needsButtonsLiveBackdrop) Modifier.layerBackdrop(listBackdrop) else Modifier)
+                .background(bg)
         ) {
             LazyColumn(
                 state = listState,
@@ -281,9 +287,10 @@ fun InboxScreen(
             }
         }
 
-        if (hazeState != null) {
-            IosProgressiveStatusBarBlur(hazeState = hazeState, modifier = Modifier.align(Alignment.TopCenter))
-            IosProgressiveBottomBlur(hazeState = hazeState, modifier = Modifier.align(Alignment.BottomCenter))
+        // Sibling 2: Progressive Edge Blurs + Floating Liquid Glass Chrome (OUTSIDE layerBackdrop!)
+        if (glassConfig.needsScreenHazeSource) {
+            IosProgressiveStatusBarBlur(hazeState = screenHaze, modifier = Modifier.align(Alignment.TopCenter))
+            IosProgressiveBottomBlur(hazeState = screenHaze, modifier = Modifier.align(Alignment.BottomCenter))
         }
 
         Row(
@@ -307,8 +314,8 @@ fun InboxScreen(
                         onBackToMailboxes()
                     }
                 },
-                backdrop = backdrop,
-                hazeState = hazeState,
+                backdrop = listBackdrop,
+                hazeState = screenHaze,
                 size = 40.dp,
                 iconSize = 24.dp,
                 iconTint = colors.label
@@ -327,8 +334,8 @@ fun InboxScreen(
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IosLiquidGlassPill(
-                    backdrop = backdrop,
-                    hazeState = hazeState,
+                    backdrop = listBackdrop,
+                    hazeState = screenHaze,
                     height = 40.dp,
                     cornerRadius = 20.dp,
                     onClick = {
@@ -358,8 +365,8 @@ fun InboxScreen(
                             contentDescription = "More options",
                             onClick = { menuOpen = true },
                             modifier = Modifier.morphMenuAnchor(menuAnchor),
-                            backdrop = backdrop,
-                            hazeState = hazeState,
+                            backdrop = listBackdrop,
+                            hazeState = screenHaze,
                             size = 40.dp,
                             iconSize = 21.dp,
                             iconTint = colors.label
@@ -442,8 +449,8 @@ fun InboxScreen(
                 ) {
                     IosLiquidGlassPill(
                         modifier = Modifier.weight(1f),
-                        backdrop = backdrop,
-                        hazeState = hazeState,
+                        backdrop = listBackdrop,
+                        hazeState = screenHaze,
                         height = 44.dp,
                         onClick = {
                             selectedIds.forEach { onToggleRead(it) }
@@ -455,8 +462,8 @@ fun InboxScreen(
                     }
                     IosLiquidGlassPill(
                         modifier = Modifier.weight(1f),
-                        backdrop = backdrop,
-                        hazeState = hazeState,
+                        backdrop = listBackdrop,
+                        hazeState = screenHaze,
                         height = 44.dp,
                         onClick = {
                             selectedIds.forEach { onToggleFlag(it) }
@@ -468,8 +475,8 @@ fun InboxScreen(
                     }
                     IosLiquidGlassPill(
                         modifier = Modifier.weight(1f),
-                        backdrop = backdrop,
-                        hazeState = hazeState,
+                        backdrop = listBackdrop,
+                        hazeState = screenHaze,
                         height = 44.dp,
                         surfaceColor = Color(0xFFFF3B30).copy(alpha = 0.85f),
                         onClick = {
@@ -492,8 +499,8 @@ fun InboxScreen(
                             icon = Icons.Rounded.FilterList,
                             contentDescription = "Filter unread",
                             onClick = { unreadFilterOn = !unreadFilterOn },
-                            backdrop = backdrop,
-                            hazeState = hazeState,
+                            backdrop = listBackdrop,
+                            hazeState = screenHaze,
                             size = 46.dp,
                             iconSize = 21.dp,
                             iconTint = if (unreadFilterOn) Color.White else colors.label,
@@ -503,8 +510,8 @@ fun InboxScreen(
 
                     IosLiquidGlassPill(
                         modifier = Modifier.weight(1f),
-                        backdrop = backdrop,
-                        hazeState = hazeState,
+                        backdrop = listBackdrop,
+                        hazeState = screenHaze,
                         height = 46.dp,
                         cornerRadius = 23.dp,
                         contentPadding = PaddingValues(horizontal = 14.dp),
@@ -580,8 +587,8 @@ fun InboxScreen(
                                 onCompose()
                             }
                         },
-                        backdrop = backdrop,
-                        hazeState = hazeState,
+                        backdrop = listBackdrop,
+                        hazeState = screenHaze,
                         size = 46.dp,
                         iconSize = 20.dp,
                         iconTint = colors.label

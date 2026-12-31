@@ -39,6 +39,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.mail.my.data.model.MailItem
 import com.mail.my.ui.components.Ios26AlertAction
 import com.mail.my.ui.components.Ios26AlertActionRole
@@ -47,11 +49,11 @@ import com.mail.my.ui.components.IosLiquidGlassCircleButton
 import com.mail.my.ui.components.IosLiquidGlassPill
 import com.mail.my.ui.components.IosProgressiveBottomBlur
 import com.mail.my.ui.components.IosProgressiveStatusBarBlur
-import com.mail.my.ui.shaders.LocalHazeState
 import com.mail.my.ui.theme.IosFontFamily
 import com.mail.my.ui.theme.LocalAppColors
-import com.mail.my.ui.theme.LocalScreenBackdrop
+import com.mail.my.ui.theme.LocalLiquidGlassConfig
 import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 
 @Composable
 fun ThreadReaderScreen(
@@ -62,18 +64,22 @@ fun ThreadReaderScreen(
     onDelete: () -> Unit
 ) {
     val colors = LocalAppColors.current
-    val backdrop = LocalScreenBackdrop.current
-    val hazeState = LocalHazeState.current
+    val glassConfig = LocalLiquidGlassConfig.current
+    val readerBackdrop = rememberLayerBackdrop()
+    val screenHaze = rememberHazeState()
     val scrollState = rememberScrollState()
     var confirmDelete by remember { mutableStateOf(false) }
 
     val bg = if (colors.isDark) Color(0xFF000000) else Color(0xFFFFFFFF)
 
     Box(modifier = Modifier.fillMaxSize().background(bg)) {
+        // Sibling 1: Scrollable Email Body captured for Backdrop & Haze
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (hazeState != null) Modifier.hazeSource(hazeState) else Modifier)
+                .then(if (glassConfig.needsScreenHazeSource) Modifier.hazeSource(screenHaze) else Modifier)
+                .then(if (glassConfig.needsButtonsLiveBackdrop) Modifier.layerBackdrop(readerBackdrop) else Modifier)
+                .background(bg)
                 .verticalScroll(scrollState)
                 .padding(top = 104.dp, bottom = 112.dp, start = 18.dp, end = 18.dp)
         ) {
@@ -153,9 +159,10 @@ fun ThreadReaderScreen(
             )
         }
 
-        if (hazeState != null) {
-            IosProgressiveStatusBarBlur(hazeState = hazeState, modifier = Modifier.align(Alignment.TopCenter))
-            IosProgressiveBottomBlur(hazeState = hazeState, modifier = Modifier.align(Alignment.BottomCenter))
+        // Sibling 2: Progressive Blurs + Floating Liquid Glass Chrome (OUTSIDE layerBackdrop!)
+        if (glassConfig.needsScreenHazeSource) {
+            IosProgressiveStatusBarBlur(hazeState = screenHaze, modifier = Modifier.align(Alignment.TopCenter))
+            IosProgressiveBottomBlur(hazeState = screenHaze, modifier = Modifier.align(Alignment.BottomCenter))
         }
 
         Row(
@@ -171,8 +178,8 @@ fun ThreadReaderScreen(
                 icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                 contentDescription = "Back",
                 onClick = onBack,
-                backdrop = backdrop,
-                hazeState = hazeState,
+                backdrop = readerBackdrop,
+                hazeState = screenHaze,
                 size = 40.dp,
                 iconSize = 24.dp,
                 iconTint = colors.label
@@ -182,8 +189,8 @@ fun ThreadReaderScreen(
                 icon = Icons.Rounded.Flag,
                 contentDescription = "Flag",
                 onClick = onToggleFlag,
-                backdrop = backdrop,
-                hazeState = hazeState,
+                backdrop = readerBackdrop,
+                hazeState = screenHaze,
                 size = 40.dp,
                 iconSize = 19.dp,
                 iconTint = if (message.isFlagged) Color(0xFFFF9F0A) else colors.label
@@ -200,8 +207,8 @@ fun ThreadReaderScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             IosLiquidGlassPill(
-                backdrop = backdrop,
-                hazeState = hazeState,
+                backdrop = readerBackdrop,
+                hazeState = screenHaze,
                 height = 46.dp,
                 cornerRadius = 23.dp,
                 contentPadding = PaddingValues(horizontal = 10.dp)
@@ -245,8 +252,8 @@ fun ThreadReaderScreen(
                 icon = Icons.Rounded.Edit,
                 contentDescription = "Compose",
                 onClick = onReply,
-                backdrop = backdrop,
-                hazeState = hazeState,
+                backdrop = readerBackdrop,
+                hazeState = screenHaze,
                 size = 46.dp,
                 iconSize = 20.dp,
                 iconTint = colors.label
