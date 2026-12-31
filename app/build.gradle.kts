@@ -25,11 +25,9 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".v2"
-            resValue("string", "app_name", "My Mail v2")
             isMinifyEnabled = false
         }
         release {
-            resValue("string", "app_name", "My Mail")
             isMinifyEnabled = true
             isShrinkResources = true
             isDebuggable = false
@@ -42,7 +40,6 @@ android {
         create("v2preview") {
             initWith(getByName("release"))
             applicationIdSuffix = ".v2"
-            resValue("string", "app_name", "My Mail v2")
             matchingFallbacks += listOf("release")
         }
     }
@@ -95,7 +92,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
 
-    // True 120Hz Optical Liquid Glass Engines (identical to Appndroid Store)
+    // True 120Hz Optical Liquid Glass Engines
     implementation("io.github.kyant0:backdrop:2.0.1")
     implementation("dev.chrisbanes.haze:haze:2.1.0")
     implementation("dev.chrisbanes.haze:haze-glass:2.1.0")
