@@ -288,10 +288,20 @@ fun computeMorphFrame(
     val originRect = computeMorphOriginRect(anchorInHost, targetRect)
     val originRadiusPx = if (hasAnchor) anchorCornerRadiusPx else nullAnchorCornerRadiusPx
 
-    val curLeft = morphLerp(originRect.left, targetRect.left, progress)
-    val curTop = morphLerp(originRect.top, targetRect.top, progress)
-    val curWidth = morphLerp(originRect.width, targetRect.width, progress).coerceAtLeast(1f)
-    val curHeight = morphLerp(originRect.height, targetRect.height, progress).coerceAtLeast(1f)
+    val pClamped = progress.coerceIn(0f, 1f)
+    val leadP = (1f - (1f - pClamped) * (1f - pClamped) * (1f - pClamped)).coerceIn(0f, 1f)
+    val trailP = (pClamped * pClamped * (3f - 2f * pClamped)).coerceIn(0f, 1f)
+    val pLeft = if (!hasAnchor) progress else if (targetRect.left < originRect.left) leadP else trailP
+    val pRight = if (!hasAnchor) progress else if (targetRect.right > originRect.right) leadP else trailP
+    val pTop = if (!hasAnchor) progress else if (targetRect.top < originRect.top) leadP else trailP
+    val pBottom = if (!hasAnchor) progress else if (targetRect.bottom > originRect.bottom) leadP else trailP
+
+    val curLeft = morphLerp(originRect.left, targetRect.left, pLeft)
+    val curRight = morphLerp(originRect.right, targetRect.right, pRight)
+    val curTop = morphLerp(originRect.top, targetRect.top, pTop)
+    val curBottom = morphLerp(originRect.bottom, targetRect.bottom, pBottom)
+    val curWidth = (curRight - curLeft).coerceAtLeast(1f)
+    val curHeight = (curBottom - curTop).coerceAtLeast(1f)
     val rect = Rect(
         left = curLeft,
         top = curTop,
@@ -310,7 +320,7 @@ fun computeMorphFrame(
     }
 
     val contentAlpha = computeMorphContentAlpha(progress = progress, isClosing = isClosing)
-    val contentScale = morphLerp(0.90f, 1.0f, progress.coerceIn(0f, 1.05f))
+    val contentScale = morphLerp(if (isClosing) 0.94f else 1.12f, 1.0f, progress.coerceIn(0f, 1f))
 
     val targetW = targetRect.width.coerceAtLeast(1f)
     val targetH = targetRect.height.coerceAtLeast(1f)
@@ -654,8 +664,8 @@ fun IosLiquidGlassMorphMenuHost(
             animProgress.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = 520f,
+                    dampingRatio = 0.86f,
+                    stiffness = 340f,
                     visibilityThreshold = 0.0005f
                 )
             )
@@ -664,7 +674,7 @@ fun IosLiquidGlassMorphMenuHost(
                 targetValue = 0f,
                 animationSpec = spring(
                     dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = 620f,
+                    stiffness = 520f,
                     visibilityThreshold = 0.001f
                 )
             )
@@ -707,14 +717,14 @@ fun IosLiquidGlassMorphMenuHost(
             val anchorCornerPx = with(density) { config.anchorCornerRadiusDp.toPx() }
             val targetCornerPx = with(density) { config.targetCornerRadiusDp.toPx() }
             val nullOriginCornerPx = with(density) { 18.dp.toPx() }
-            val blurPx = with(density) { 28.dp.toPx() }
-            val refHeightPx = with(density) { 5.dp.toPx() }
-            val refAmountPx = with(density) { 10.dp.toPx() }
+            val blurPx = with(density) { 12.dp.toPx() }
+            val refHeightPx = with(density) { 14.dp.toPx() }
+            val refAmountPx = with(density) { 24.dp.toPx() }
 
             val glassSurfaceTint = if (isDark) {
-                Color(0xFF222226).copy(alpha = 0.46f)
+                Color(0xFF1A1D26).copy(alpha = 0.34f)
             } else {
-                Color(0xFFF9F9FB).copy(alpha = 0.66f)
+                Color(0xFFF9F9FB).copy(alpha = 0.48f)
             }
             val topSpecularWash = remember(isDark) {
                 Brush.verticalGradient(
@@ -929,7 +939,7 @@ fun IosLiquidGlassMorphMenuHost(
                                                         refractionHeight = safeRefH,
                                                         refractionAmount = safeRefA,
                                                         depthEffect = true,
-                                                        chromaticAberration = false
+                                                        chromaticAberration = true
                                                     )
                                                 }
                                             }

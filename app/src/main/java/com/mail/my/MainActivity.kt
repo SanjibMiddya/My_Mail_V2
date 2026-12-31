@@ -7,30 +7,42 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -54,10 +66,13 @@ import com.mail.my.ui.screens.SettingsSheet
 import com.mail.my.ui.screens.ThreadReaderScreen
 import com.mail.my.ui.screens.WelcomeScreen
 import com.mail.my.ui.shaders.AuroraWaveOverlay
+import com.mail.my.ui.shaders.DistortionWaveType
 import com.mail.my.ui.shaders.LocalHazeState
+import com.mail.my.ui.shaders.distortionWaveEffect
 import com.mail.my.ui.theme.AppTheme
 import com.mail.my.ui.theme.LocalLiquidGlassConfig
 import com.mail.my.ui.theme.LocalScreenBackdrop
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -114,20 +129,40 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
 
     SideEffect { onStatusBarStyle(isDark) }
 
+    // Website-calibrated crystal Liquid Glass defaults (live tunable in Settings with 0 rebuild!)
     var glassStyle by remember { mutableStateOf(GlassSurfaceStyle.LIQUID_GLASS) }
     var interactiveDrag by remember { mutableStateOf(true) }
-    var liveBlurDp by remember { mutableFloatStateOf(4f) }
-    var liveRefractionDp by remember { mutableFloatStateOf(26f) }
-    var liveTintAlpha by remember { mutableFloatStateOf(0.20f) }
+    var liveBlurDp by remember { mutableFloatStateOf(1.5f) }
+    var liveRefractionDp by remember { mutableFloatStateOf(32f) }
+    var liveTintAlpha by remember { mutableFloatStateOf(0.12f) }
 
     var auroraEnabled by remember { mutableStateOf(false) }
     var auroraPalette by remember { mutableStateOf(AuroraPalette.COLORFUL) }
     var waveTriggerId by remember { mutableIntStateOf(0) }
+    var activeWaveType by remember { mutableStateOf(DistortionWaveType.RING) }
+    val waveProgressAnim = remember { Animatable(0f) }
+
+    LaunchedEffect(waveTriggerId) {
+        if (waveTriggerId > 0) {
+            val durationMs = if (activeWaveType == DistortionWaveType.RING) 2450 else 2100
+            waveProgressAnim.snapTo(0f)
+            waveProgressAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = durationMs, easing = LinearEasing)
+            )
+            waveProgressAnim.snapTo(0f)
+        }
+    }
+
+    val fireWave: (DistortionWaveType) -> Unit = { type ->
+        activeWaveType = type
+        waveTriggerId += 1
+    }
 
     val customTuning = remember(liveBlurDp, liveRefractionDp, liveTintAlpha) {
         GlassSurfaceOpticalTuning(
             blurRadiusDp = liveBlurDp,
-            refractionHeightDp = 14f,
+            refractionHeightDp = 16f,
             refractionAmountDp = liveRefractionDp,
             tintOpacity = liveTintAlpha,
             glassGlow = true,
@@ -141,8 +176,10 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
 
     val effectiveGlass = remember(glassStyle, interactiveDrag, customTuning) {
         val popupTuning = customTuning.copy(
-            blurRadiusDp = (liveBlurDp + 8f).coerceAtMost(24f),
-            tintOpacity = (liveTintAlpha + 0.14f).coerceAtMost(0.65f)
+            blurRadiusDp = (liveBlurDp + 9f).coerceAtMost(20f),
+            refractionHeightDp = 14f,
+            refractionAmountDp = (liveRefractionDp * 0.78f).coerceAtLeast(16f),
+            tintOpacity = (liveTintAlpha + 0.18f).coerceAtMost(0.55f)
         )
         EffectiveLiquidGlassConfig(
             storedConfig = LiquidGlassConfig(
@@ -199,22 +236,31 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
         messages.firstOrNull { it.id == openMessageId }
     }
 
+    val scope = rememberCoroutineScope()
+    val screenW = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.toPx() }.coerceAtLeast(1f)
+
+    // Critically damped card recession (NEVER overshoots below 0f -> eliminates RoundedCornerShape crash!)
     val anySheetOpen = showCompose || showSettings
-    val recession by animateFloatAsState(
+    val recessionRaw by animateFloatAsState(
         targetValue = if (anySheetOpen) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 380f),
         label = "card_recession"
     )
-    val navProg by animateFloatAsState(
-        targetValue = if (inboxOpen) 1f else 0f,
-        animationSpec = spring(dampingRatio = 1f, stiffness = 420f),
-        label = "nav_prog"
-    )
-    val readerProg by animateFloatAsState(
-        targetValue = if (openMessage != null) 1f else 0f,
-        animationSpec = spring(dampingRatio = 1f, stiffness = 420f),
-        label = "reader_prog"
-    )
+    val safeRecession = recessionRaw.coerceIn(0f, 1f)
+
+    val navSpring = remember { spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f) }
+    val navProgAnim = remember { Animatable(if (inboxOpen) 1f else 0f) }
+    val readerProgAnim = remember { Animatable(if (openMessage != null) 1f else 0f) }
+
+    LaunchedEffect(inboxOpen) {
+        navProgAnim.animateTo(if (inboxOpen) 1f else 0f, navSpring)
+    }
+    LaunchedEffect(openMessage != null) {
+        readerProgAnim.animateTo(if (openMessage != null) 1f else 0f, navSpring)
+    }
+
+    val navProg = navProgAnim.value.coerceIn(0f, 1f)
+    val readerProg = readerProgAnim.value.coerceIn(0f, 1f)
 
     BackHandler(enabled = showSettings || showCompose || openMessage != null || inboxOpen) {
         when {
@@ -225,11 +271,8 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
         }
     }
 
-    val screenW = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
-
     AppTheme(darkTheme = isDark) {
         val morphController = rememberIosMorphMenuController()
-        // Dedicated morph menu backdrop — NEVER passed into descendants of Box(layerBackdrop(morphBackdrop))!
         val morphBackdrop = rememberLayerBackdrop()
 
         CompositionLocalProvider(
@@ -241,6 +284,12 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black)
+                    .distortionWaveEffect(
+                        waveProgress = waveProgressAnim.value,
+                        waveType = activeWaveType,
+                        palette = auroraPalette,
+                        isDark = isDark
+                    )
             ) {
                 IosLiquidGlassMorphMenuHost(
                     backdrop = morphBackdrop,
@@ -250,12 +299,12 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                val s = 1f - recession * 0.07f
+                                val s = 1f - safeRecession * 0.07f
                                 scaleX = s
                                 scaleY = s
-                                translationY = recession * 26f
+                                translationY = safeRecession * 26f
                             }
-                            .clip(RoundedCornerShape((recession * 26f).dp))
+                            .clip(RoundedCornerShape((safeRecession * 26f).coerceAtLeast(0f).dp))
                             .then(
                                 if (morphController.isActive && effectiveGlass.needsPopupsLiveBackdrop) {
                                     Modifier.layerBackdrop(morphBackdrop)
@@ -269,9 +318,9 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                                 isDark = isDark,
                                 onToggleTheme = {
                                     themeMode = if (isDark) ThemeMode.LIGHT else ThemeMode.DARK
-                                    waveTriggerId += 1
+                                    fireWave(DistortionWaveType.RING)
                                 },
-                                onTriggerWave = { waveTriggerId += 1 },
+                                onTriggerWave = { fireWave(DistortionWaveType.VERTICAL) },
                                 onEnterInbox = {
                                     showWelcome = false
                                     inboxOpen = true
@@ -345,9 +394,42 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                                         onOpenSettings = { showSettings = true },
                                         onToggleTheme = {
                                             themeMode = if (isDark) ThemeMode.LIGHT else ThemeMode.DARK
-                                            waveTriggerId += 1
+                                            fireWave(DistortionWaveType.RING)
                                         }
                                     )
+
+                                    if (openMessage == null && !anySheetOpen) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.CenterStart)
+                                                .width(28.dp)
+                                                .fillMaxHeight()
+                                                .pointerInput(screenW) {
+                                                    val vt = VelocityTracker()
+                                                    detectHorizontalDragGestures(
+                                                        onDragStart = { vt.resetTracking() },
+                                                        onHorizontalDrag = { change, dragAmount ->
+                                                            vt.addPosition(change.uptimeMillis, change.position)
+                                                            val next = (navProgAnim.value - dragAmount / screenW).coerceIn(0f, 1f)
+                                                            scope.launch { navProgAnim.snapTo(next) }
+                                                        },
+                                                        onDragEnd = {
+                                                            val vx = vt.calculateVelocity().x
+                                                            if (navProgAnim.value < 0.65f || vx > 450f) {
+                                                                inboxOpen = false
+                                                                scope.launch { navProgAnim.animateTo(0f, navSpring) }
+                                                            } else {
+                                                                scope.launch { navProgAnim.animateTo(1f, navSpring) }
+                                                            }
+                                                        },
+                                                        onDragCancel = {
+                                                            scope.launch { navProgAnim.animateTo(if (inboxOpen) 1f else 0f, navSpring) }
+                                                        }
+                                                    )
+                                                }
+                                        )
+                                    }
+
                                     if (readerProg > 0.01f) {
                                         Box(
                                             Modifier
@@ -382,6 +464,40 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                                             openMessageId = null
                                         }
                                     )
+
+                                    if (!anySheetOpen) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.CenterStart)
+                                                .width(28.dp)
+                                                .fillMaxHeight()
+                                                .pointerInput(screenW, openMessage.id) {
+                                                    val vt = VelocityTracker()
+                                                    detectHorizontalDragGestures(
+                                                        onDragStart = { vt.resetTracking() },
+                                                        onHorizontalDrag = { change, dragAmount ->
+                                                            vt.addPosition(change.uptimeMillis, change.position)
+                                                            val next = (readerProgAnim.value - dragAmount / screenW).coerceIn(0f, 1f)
+                                                            scope.launch { readerProgAnim.snapTo(next) }
+                                                        },
+                                                        onDragEnd = {
+                                                            val vx = vt.calculateVelocity().x
+                                                            if (readerProgAnim.value < 0.65f || vx > 450f) {
+                                                                scope.launch {
+                                                                    readerProgAnim.animateTo(0f, navSpring)
+                                                                    openMessageId = null
+                                                                }
+                                                            } else {
+                                                                scope.launch { readerProgAnim.animateTo(1f, navSpring) }
+                                                            }
+                                                        },
+                                                        onDragCancel = {
+                                                            scope.launch { readerProgAnim.animateTo(1f, navSpring) }
+                                                        }
+                                                    )
+                                                }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -391,11 +507,11 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                         visible = showCompose,
                         enter = slideInVertically(
                             initialOffsetY = { it },
-                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f)
+                            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 380f)
                         ) + fadeIn(),
                         exit = slideOutVertically(
                             targetOffsetY = { it },
-                            animationSpec = spring(dampingRatio = 0.92f, stiffness = 400f)
+                            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f)
                         ) + fadeOut()
                     ) {
                         ComposeSheet(
@@ -418,7 +534,7 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                                 )
                                 messages = listOf(newItem) + messages
                                 showCompose = false
-                                waveTriggerId += 1
+                                fireWave(DistortionWaveType.RING)
                             }
                         )
                     }
@@ -427,18 +543,18 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                         visible = showSettings,
                         enter = slideInVertically(
                             initialOffsetY = { it },
-                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f)
+                            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 380f)
                         ) + fadeIn(),
                         exit = slideOutVertically(
                             targetOffsetY = { it },
-                            animationSpec = spring(dampingRatio = 0.92f, stiffness = 400f)
+                            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f)
                         ) + fadeOut()
                     ) {
                         SettingsSheet(
                             themeMode = themeMode,
                             onThemeModeChange = {
                                 themeMode = it
-                                waveTriggerId += 1
+                                fireWave(DistortionWaveType.RING)
                             },
                             glassStyle = glassStyle,
                             onGlassStyleChange = { glassStyle = it },
@@ -454,7 +570,7 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                             onAuroraEnabledChange = { auroraEnabled = it },
                             auroraPalette = auroraPalette,
                             onAuroraPaletteChange = { auroraPalette = it },
-                            onTriggerWave = { waveTriggerId += 1 },
+                            onTriggerWave = { wt -> fireWave(wt) },
                             onReplayWelcome = { showWelcome = true },
                             onDismiss = { showSettings = false }
                         )
@@ -464,7 +580,8 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                 AuroraWaveOverlay(
                     auroraEnabled = auroraEnabled,
                     palette = auroraPalette,
-                    waveTriggerId = waveTriggerId,
+                    waveProgress = waveProgressAnim.value,
+                    waveType = activeWaveType,
                     isDark = isDark
                 )
             }

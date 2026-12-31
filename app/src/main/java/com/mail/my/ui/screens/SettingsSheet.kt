@@ -39,6 +39,7 @@ import com.mail.my.ui.components.IosLiquidGlassCircleButton
 import com.mail.my.ui.components.IosLiquidGlassSegmentedControl
 import com.mail.my.ui.components.IosLiquidGlassSlider
 import com.mail.my.ui.components.IosLiquidGlassSwitch
+import com.mail.my.ui.shaders.DistortionWaveType
 import com.mail.my.ui.theme.IosFontFamily
 import com.mail.my.ui.theme.LocalAppColors
 import com.mail.my.ui.theme.LocalLiquidGlassConfig
@@ -61,7 +62,7 @@ fun SettingsSheet(
     onAuroraEnabledChange: (Boolean) -> Unit,
     auroraPalette: AuroraPalette,
     onAuroraPaletteChange: (AuroraPalette) -> Unit,
-    onTriggerWave: () -> Unit,
+    onTriggerWave: (DistortionWaveType) -> Unit,
     onReplayWelcome: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -85,7 +86,6 @@ fun SettingsSheet(
             )
             .navigationBarsPadding()
     ) {
-        // Sibling 1: Scrollable settings content captured into sheetBackdrop
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -129,12 +129,12 @@ fun SettingsSheet(
                 )
                 HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
 
-                SettingsSliderRow("Glass Blur", "${liveBlurDp.toInt()} dp", liveBlurDp, 0f..20f, onLiveBlurChange)
-                SettingsSliderRow("Lens Refraction", "${liveRefractionDp.toInt()} dp", liveRefractionDp, 4f..42f, onLiveRefractionChange)
-                SettingsSliderRow("Surface Tint", "${(liveTintAlpha * 100).toInt()}%", liveTintAlpha, 0.04f..0.60f, onLiveTintChange)
+                SettingsSliderRow("Glass Blur", String.format("%.1f dp", liveBlurDp), liveBlurDp, 0f..18f, onLiveBlurChange)
+                SettingsSliderRow("Lens Refraction", "${liveRefractionDp.toInt()} dp", liveRefractionDp, 8f..44f, onLiveRefractionChange)
+                SettingsSliderRow("Surface Tint", "${(liveTintAlpha * 100).toInt()}%", liveTintAlpha, 0.04f..0.55f, onLiveTintChange)
             }
 
-            SettingsSectionLabel("AMBIENT AURORA & MOTION")
+            SettingsSectionLabel("OKLAB AURORA & DISTORTION WAVES")
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -145,7 +145,7 @@ fun SettingsSheet(
             ) {
                 SettingsSwitchRow(
                     label = "Saturated Aurora Rim",
-                    subtitle = "120Hz Android 13+ AGSL glowing rim across the app",
+                    subtitle = "7-lump 120Hz OKLab breathing border across the app",
                     checked = auroraEnabled,
                     onCheckedChange = onAuroraEnabledChange
                 )
@@ -179,40 +179,55 @@ fun SettingsSheet(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(colors.blue)
-                            .clickable(onClick = onTriggerWave),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("Test Radial Wave", fontFamily = IosFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Color.White)
+                    DistortionWaveType.entries.forEach { wt ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.blue)
+                                .clickable { onTriggerWave(wt) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = wt.displayName,
+                                fontFamily = IosFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                color = Color.White,
+                                maxLines = 1
+                            )
+                        }
                     }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(colors.fill)
-                            .clickable {
-                                onDismiss()
-                                onReplayWelcome()
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("Replay Welcome", fontFamily = IosFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = colors.blue)
-                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.fill)
+                        .clickable {
+                            onDismiss()
+                            onReplayWelcome()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Replay Welcome",
+                        fontFamily = IosFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        color = colors.blue
+                    )
                 }
             }
 
             Spacer(Modifier.height(16.dp))
         }
 
-        // Sibling 2: Floating Liquid Glass Header (OUTSIDE layerBackdrop!)
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
