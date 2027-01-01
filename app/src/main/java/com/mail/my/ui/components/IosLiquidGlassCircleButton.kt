@@ -397,11 +397,10 @@ fun IosLiquidGlassCircleButton(
                                     if (synced == null || synced.vibrancy) {
                                         vibrancy()
                                     }
-                                    val blurPx = if (synced != null) {
-                                        synced.blurRadiusDp.dp.toPx()
-                                    } else {
-                                        1.5.dp.toPx()
-                                    }
+                                    val pPress = glowAnim.value.coerceIn(0f, 1f)
+                                    val restBlurDp = synced?.blurRadiusDp ?: 2.5f
+                                    val activeBlurDp = restBlurDp * (1f - pPress * 0.85f) + 0.6f * pPress
+                                    val blurPx = activeBlurDp.dp.toPx()
                                     if (blurPx > 0.5f) {
                                         blur(blurPx)
                                     }
@@ -410,10 +409,12 @@ fun IosLiquidGlassCircleButton(
                                             minDimensionPx = this.size.minDimension,
                                             density = density.density
                                         )
-                                        if (lensH >= 0.75f && lensA >= 0.75f) {
+                                        val boostedH = (lensH * (1f + pPress * 0.22f)).coerceAtMost(this.size.minDimension * 0.48f)
+                                        val boostedA = (lensA * (1f + pPress * 0.30f)).coerceAtMost(this.size.minDimension * 0.88f)
+                                        if (boostedH >= 0.75f && boostedA >= 0.75f) {
                                             lens(
-                                                refractionHeight = lensH,
-                                                refractionAmount = lensA,
+                                                refractionHeight = boostedH,
+                                                refractionAmount = boostedA,
                                                 depthEffect = synced.depthEffect,
                                                 chromaticAberration = synced.chromaticAberration
                                             )
@@ -452,7 +453,10 @@ fun IosLiquidGlassCircleButton(
                                     }
                                 },
                                 onDrawSurface = {
-                                    drawRect(synced?.surfaceColor ?: resolvedSurfaceColor)
+                                    val pPress = glowAnim.value.coerceIn(0f, 1f)
+                                    val baseSurf = synced?.surfaceColor ?: resolvedSurfaceColor
+                                    val dynAlpha = if (surfaceColor != null) baseSurf.alpha else (baseSurf.alpha * (1f - pPress * 0.72f)).coerceAtLeast(0.03f)
+                                    drawRect(baseSurf.copy(alpha = dynAlpha))
                                     if (synced == null || synced.topSheen) {
                                         drawRect(topSheenBrush)
                                     }

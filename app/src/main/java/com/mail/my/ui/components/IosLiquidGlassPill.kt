@@ -35,10 +35,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
-import com.mail.my.data.settings.GlassSurfaceStyle
-import com.mail.my.ui.shaders.frostedGlass
-import com.mail.my.ui.theme.LocalAppColors
-import com.mail.my.ui.theme.LocalLiquidGlassConfig
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
@@ -47,6 +43,10 @@ import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.highlight.HighlightStyle
 import com.kyant.backdrop.shadow.Shadow
+import com.mail.my.data.settings.GlassSurfaceStyle
+import com.mail.my.ui.shaders.frostedGlass
+import com.mail.my.ui.theme.LocalAppColors
+import com.mail.my.ui.theme.LocalLiquidGlassConfig
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -56,8 +56,11 @@ import kotlin.math.hypot
 import kotlin.math.tanh
 
 /**
- * Universal iOS 27 Liquid Glass Pill / Capsule with Kyant0 Backdrop refraction,
- * Haze 2.1 fallback, and viscous water-drop finger pull (zero cheap bounce).
+ * Authentic `8702.mp4` (`GlassButton`) Liquid Glass Pill:
+ * - At rest: soft translucent frosted-hybrid glass with crisp specular rim & subtle shadow.
+ * - On press/hold: swells smoothly (`1.09x`) into 100% CRYSTAL-CLEAR liquid glass (`blur -> 0.6dp`,
+ *   `tint -> near 0`, deep rim refraction `18dp / 34dp` + chromatic dispersion) that visibly bends
+ *   everything behind its curved rim, and stretches like viscous gel when dragged.
  */
 @Composable
 fun IosLiquidGlassPill(
@@ -90,39 +93,40 @@ fun IosLiquidGlassPill(
     )
 
     val shape: Shape = if (cornerRadius >= height / 2) CircleShape else RoundedCornerShape(cornerRadius)
-    val resolvedSurface = surfaceColor ?: if (isDark) {
-        Color.White.copy(alpha = 0.085f)
+    val restSurface = surfaceColor ?: if (isDark) {
+        Color.White.copy(alpha = 0.10f)
     } else {
-        Color.White.copy(alpha = 0.22f)
+        Color.White.copy(alpha = 0.42f)
     }
-    val frostedSurface = surfaceColor?.copy(alpha = maxOf(surfaceColor.alpha, 0.36f)) ?: if (isDark) {
-        Color(0xFF2C2C2E).copy(alpha = 0.58f)
+    val frostedSurface = surfaceColor?.copy(alpha = maxOf(surfaceColor.alpha, 0.38f)) ?: if (isDark) {
+        Color(0xFF2C2C2E).copy(alpha = 0.60f)
     } else {
-        Color.White.copy(alpha = 0.64f)
+        Color.White.copy(alpha = 0.68f)
     }
     val solidSurface = surfaceColor ?: if (isDark) Color(0xFF2C2C2E) else Color.White
     val solidBorder = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f)
 
     val topSheen = remember(isDark) {
         Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = if (isDark) 0.11f else 0.24f), Color.Transparent)
+            listOf(Color.White.copy(alpha = if (isDark) 0.14f else 0.32f), Color.Transparent)
         )
     }
     val rimBrush = remember(isDark) {
         Brush.verticalGradient(
             listOf(
-                Color.White.copy(alpha = if (isDark) 0.40f else 0.90f),
-                Color.White.copy(alpha = if (isDark) 0.10f else 0.25f)
+                Color.White.copy(alpha = if (isDark) 0.44f else 0.94f),
+                Color.White.copy(alpha = if (isDark) 0.10f else 0.28f)
             )
         )
     }
 
-    val pressScale = remember { Animatable(1f) }
+    // 0f = rest, 1f = held crystal-clear swollen glass (`8702.mp4` 00:01–00:04!)
+    val pressMorph = remember { Animatable(0f) }
     val offsetX = remember { Animatable(0f) }
     val offsetY = remember { Animatable(0f) }
-    val maxPullPx = with(density) { 8.dp.toPx() }
+    val maxPullPx = with(density) { 9.dp.toPx() }
     val pullScalePx = with(density) { 30.dp.toPx() }
-    val maxClickDragPx = with(density) { 44.dp.toPx() }
+    val maxClickDragPx = with(density) { 46.dp.toPx() }
 
     val interactionMod = if (onClick != null) {
         Modifier.pointerInput(dragEnabled, maxPullPx) {
@@ -133,9 +137,9 @@ fun IosLiquidGlassPill(
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 animJob?.cancel()
                 animJob = scope.launch {
-                    pressScale.animateTo(
-                        targetValue = 1.05f,
-                        animationSpec = spring(dampingRatio = 0.82f, stiffness = 460f)
+                    pressMorph.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f)
                     )
                 }
                 var lastPos = down.position
@@ -170,8 +174,8 @@ fun IosLiquidGlassPill(
                 } finally {
                     animJob?.cancel()
                     animJob = scope.launch {
-                        val viscous = spring<Float>(dampingRatio = 0.82f, stiffness = 360f)
-                        launch { pressScale.animateTo(1f, viscous) }
+                        val viscous = spring<Float>(dampingRatio = 0.78f, stiffness = 360f)
+                        launch { pressMorph.animateTo(0f, viscous) }
                         launch { offsetX.animateTo(0f, viscous) }
                         launch { offsetY.animateTo(0f, viscous) }
                     }
@@ -195,16 +199,17 @@ fun IosLiquidGlassPill(
             .height(height)
             .then(interactionMod)
             .graphicsLayer {
+                val p = pressMorph.value.coerceIn(0f, 1.2f)
                 val tx = offsetX.value
                 val ty = offsetY.value
-                val base = pressScale.value
+                val base = 1f + p * 0.085f
                 val dist = hypot(tx, ty)
                 val pullNorm = if (maxPullPx > 0f) (dist / maxPullPx).coerceIn(0f, 1f) else 0f
                 val (sx, sy) = if (dist > 0.25f && pullNorm > 0f) {
                     val ux = abs(tx) / dist
                     val uy = abs(ty) / dist
                     val bias = ux * ux - uy * uy
-                    val stretch = pullNorm * 0.045f
+                    val stretch = pullNorm * 0.055f
                     (base * (1f + stretch * bias)) to (base * (1f - stretch * bias))
                 } else {
                     base to base
@@ -285,51 +290,58 @@ fun IosLiquidGlassPill(
                             backdrop = backdrop,
                             shape = { shape },
                             effects = {
+                                val p = pressMorph.value.coerceIn(0f, 1f)
                                 if (synced == null || synced.vibrancy) vibrancy()
-                                val bPx = (synced?.blurRadiusDp ?: 2.0f).dp.toPx()
+                                // `8702.mp4`: Rest = soft blur; Held = crystal-clear 0.6dp with deep rim bending!
+                                val restBlur = synced?.blurRadiusDp ?: 4.0f
+                                val activeBlurDp = restBlur * (1f - p * 0.86f) + 0.6f * p
+                                val bPx = activeBlurDp.dp.toPx()
                                 if (bPx > 0.5f) blur(bPx)
-                                if (synced != null) {
-                                    val (lh, la) = synced.clampLensForSize(
-                                        minDimensionPx = this.size.minDimension,
-                                        density = density.density
-                                    )
-                                    if (lh >= 0.75f && la >= 0.75f) {
-                                        lens(
-                                            refractionHeight = lh,
-                                            refractionAmount = la,
-                                            depthEffect = synced.depthEffect,
-                                            chromaticAberration = synced.chromaticAberration
-                                        )
-                                    }
-                                } else {
+
+                                val minDim = this.size.minDimension
+                                val baseRefH = (synced?.refractionHeightDp ?: 14f) + p * 4f
+                                val baseRefA = (synced?.refractionAmountDp ?: 26f) + p * 10f
+                                val lh = (baseRefH * density.density).coerceAtMost(minDim * 0.48f)
+                                val la = (baseRefA * density.density).coerceAtMost(minDim * 0.88f)
+                                if (lh >= 0.75f && la >= 0.75f) {
                                     lens(
-                                        refractionHeight = 14.dp.toPx(),
-                                        refractionAmount = 26.dp.toPx(),
-                                        depthEffect = true,
-                                        chromaticAberration = true
+                                        refractionHeight = lh,
+                                        refractionAmount = la,
+                                        depthEffect = synced?.depthEffect ?: true,
+                                        chromaticAberration = synced?.chromaticAberration ?: true
                                     )
                                 }
                             },
                             highlight = {
+                                val p = pressMorph.value.coerceIn(0f, 1f)
                                 if (synced == null || synced.edgeHighlight) {
                                     Highlight(
-                                        width = 0.85.dp,
-                                        alpha = synced?.highlightAlpha ?: if (isDark) 0.85f else 0.95f,
+                                        width = (0.85f + p * 0.30f).dp,
+                                        alpha = ((synced?.highlightAlpha ?: if (isDark) 0.85f else 0.95f) + p * 0.10f).coerceIn(0f, 1f),
                                         style = HighlightStyle.Default
                                     )
                                 } else null
                             },
                             shadow = {
+                                val p = pressMorph.value.coerceIn(0f, 1f)
                                 if (elevation > 0.dp && (synced == null || synced.dropShadow)) {
                                     Shadow(
-                                        radius = elevation,
-                                        offset = DpOffset(0.dp, 3.dp),
-                                        color = synced?.shadowColor ?: Color.Black.copy(alpha = if (isDark) 0.26f else 0.14f)
+                                        radius = elevation + (4f * p).dp,
+                                        offset = DpOffset(0.dp, (3f + p * 2f).dp),
+                                        color = synced?.shadowColor ?: Color.Black.copy(alpha = if (isDark) 0.28f else 0.14f)
                                     )
                                 } else null
                             },
                             onDrawSurface = {
-                                drawRect(synced?.surfaceColor ?: resolvedSurface)
+                                val p = pressMorph.value.coerceIn(0f, 1f)
+                                val baseTint = synced?.surfaceColor ?: restSurface
+                                // Drop frost opacity when held so the crystal lens reveals deep rim refraction (`8702.mp4`)!
+                                val dynAlpha = if (surfaceColor != null) {
+                                    baseTint.alpha
+                                } else {
+                                    (baseTint.alpha * (1f - p * 0.78f)).coerceAtLeast(0.035f)
+                                }
+                                drawRect(baseTint.copy(alpha = dynAlpha))
                                 if (synced == null || synced.topSheen) drawRect(topSheen)
                             }
                         )

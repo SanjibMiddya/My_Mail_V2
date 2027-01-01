@@ -99,7 +99,7 @@ private enum class SlidePhase { IDLE, PENDING, SUCCESS }
 /**
  * Clean, Minimal, Pixel-Accurate iOS 27 `GlassSlideToConfirm` Welcome Screen (`6884.mp4`):
  * - Completely clean top & bottom (ZERO debug labels, ZERO skip buttons, ZERO top bars).
- * - Hero title: `"Mail that\nbends everything."` + crisp subtle subtitle.
+ * - Hero title: `"Mail that\nbends every..."` + crisp subtle subtitle.
  * - Authentic `xl` iOS slider proportions (`96.dp` tall track, `88.dp` crystal glass thumb,
  *   `32.dp` chevron, `20.sp` shimmering `"Slide to explore"`, zero colored progress bar).
  * - Idle hint nudge: nudges the `>` thumb subtly every `4.2s` until first touch to guide the user.
@@ -121,7 +121,7 @@ fun WelcomeScreen(
 
     // Exact `xl` specs from `glass-slide-to-confirm.tsx` (`h-24` = 96dp, `size-[88px]` = 88dp, pad = 4dp)
     val trackH = 96.dp
-    val swellHeadroom = 14.dp
+    val swellHeadroom = 20.dp
     val hostH = trackH + swellHeadroom * 2
     val thumbSize = 88.dp
     val thumbPad = 4.dp
@@ -229,7 +229,7 @@ fun WelcomeScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "Mail that\nbends everything.",
+                    text = "Mail that\nbends every...",
                     fontFamily = IosFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 42.sp,
@@ -276,7 +276,7 @@ fun WelcomeScreen(
 
             // Membrane bell amplitude (grows on press/drag + drag speed, flattens cleanly as track collapses)
             val speedBoost = 1f + 0.65f * abs(velocityStretch.value).coerceIn(0f, 1f)
-            val bulgeAmpPx = (membraneSwell * (1f - collapse) * trackHPx * 0.085f * speedBoost).coerceIn(0f, headroomPx - 1f)
+            val bulgeAmpPx = (membraneSwell * (1f - collapse) * trackHPx * 0.115f * speedBoost).coerceIn(0f, headroomPx - 1f)
             val bulgeReachPx = (thumbSizePx * 0.72f).coerceAtLeast(24f)
 
             // Dynamic Gaussian Membrane-Swollen Capsule Shape (`bed.style.clipPath` from `glass-slide-to-confirm.tsx`!)
@@ -376,18 +376,25 @@ fun WelcomeScreen(
                 }
             }
 
-            // Draggable `88.dp` Crystal Liquid Glass Thumb (swells 1.12x on hold, refracts text, morphs white spinner -> blue checkmark!)
+            // Authentic `8706.mp4` Thumb: Rest = clean white disc; Held/Dragging = HUGE 1.22x crystal-clear magnifying glass lens!
+            val crystalMorph = (membraneSwell * (1f - collapse)).coerceIn(0f, 1f)
             val discColor by animateColorAsState(
                 targetValue = when (phase) {
-                    SlidePhase.IDLE -> if (isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.34f)
+                    SlidePhase.IDLE -> {
+                        val restAlpha = if (isDark) 0.24f else 0.94f
+                        val clearAlpha = if (isDark) 0.04f else 0.06f
+                        val a = restAlpha + (clearAlpha - restAlpha) * crystalMorph
+                        Color.White.copy(alpha = a.coerceIn(0.03f, 0.96f))
+                    }
                     SlidePhase.PENDING -> Color.White.copy(alpha = 0.96f)
                     SlidePhase.SUCCESS -> Color(0xFF0A84FF)
                 },
-                animationSpec = tween(durationMillis = 220),
+                animationSpec = tween(durationMillis = 150),
                 label = "disc_color"
             )
 
-            val thumbSwellScale = 1f + membraneSwell * (1f - collapse) * 0.11f + confirmPop.value * 0.12f
+            // Swells to 1.22x (taller than track walls, exact `8706.mp4` 00:02–00:18!) while held/dragged!
+            val thumbSwellScale = 1f + crystalMorph * 0.22f + confirmPop.value * 0.12f
             val vSt = abs(velocityStretch.value).coerceIn(0f, 1f) * (1f - collapse)
             val thumbShape = CircleShape
 
@@ -397,26 +404,27 @@ fun WelcomeScreen(
                     shape = { thumbShape },
                     effects = {
                         vibrancy()
-                        blur(1.2.dp.toPx())
+                        val bDp = 2.6f * (1f - crystalMorph * 0.80f)
+                        if (bDp > 0.35f) blur(bDp.dp.toPx())
                         lens(
-                            refractionHeight = 16.dp.toPx(),
-                            refractionAmount = 28.dp.toPx(),
+                            refractionHeight = (14f + 8f * crystalMorph).dp.toPx(),
+                            refractionAmount = (22f + 16f * crystalMorph).dp.toPx(),
                             depthEffect = true,
                             chromaticAberration = true
                         )
                     },
                     highlight = {
                         Highlight(
-                            width = 1.05.dp,
-                            alpha = if (isDark) 0.92f else 0.98f,
+                            width = (1.0f + 0.35f * crystalMorph).dp,
+                            alpha = if (isDark) 0.94f else 1.0f,
                             style = HighlightStyle.Default
                         )
                     },
                     shadow = {
                         Shadow(
-                            radius = 14.dp,
-                            offset = DpOffset(0.dp, 5.dp),
-                            color = Color.Black.copy(alpha = if (isDark) 0.38f else 0.18f)
+                            radius = (12f + 8f * crystalMorph).dp,
+                            offset = DpOffset(0.dp, (4f + 3f * crystalMorph).dp),
+                            color = Color.Black.copy(alpha = if (isDark) 0.42f else 0.18f)
                         )
                     },
                     onDrawSurface = {

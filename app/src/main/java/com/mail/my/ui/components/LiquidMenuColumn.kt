@@ -1,13 +1,17 @@
 package com.mail.my.ui.components
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,27 +20,27 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,144 +53,168 @@ data class LiquidMenuItemSpec(
     val label: String,
     val destructive: Boolean = false,
     val dividerBefore: Boolean = false,
-    val onClick: () -> Unit
+    val subItems: List<LiquidMenuItemSpec>? = null,
+    val onClick: () -> Unit = {}
 )
 
 /**
- * Authentic iOS 27 `GlassMenu` item list with continuous finger-drag highlight tracking:
- * - Touch down or drag vertically across menu items and a luminous frosted glass selection pill
- *   glides smoothly on a spring from item to item with a crisp haptic detent on every item switch.
- * - Releasing on an item triggers its action cleanly.
+ * Authentic tap-based iOS 27 `GlassMenu` item list (`video_3.mp4`):
+ * - Clean standard TAP selection with crisp iOS press highlight (ZERO drag/glide interception).
+ * - Built-in nested submenu navigation (`subItems`, e.g., `Move to >`) inside the same Liquid Glass card.
  */
 @Composable
 fun LiquidMenuColumn(
     items: List<LiquidMenuItemSpec>,
     modifier: Modifier = Modifier,
-    width: Dp = 224.dp
+    width: Dp = 228.dp
 ) {
     val colors = LocalAppColors.current
     val haptic = LocalHapticFeedback.current
-    val density = LocalDensity.current
-    val itemHeight = 44.dp
-    val padV = 6.dp
-    val padH = 6.dp
-    val itemHeightPx = with(density) { itemHeight.toPx() }
-    val padVPx = with(density) { padV.toPx() }
+    var activeSubmenu by remember { mutableStateOf<LiquidMenuItemSpec?>(null) }
 
-    var activeIdx by remember { mutableIntStateOf(-1) }
-    val pillY by animateFloatAsState(
-        targetValue = if (activeIdx >= 0) activeIdx * itemHeightPx else 0f,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 520f),
-        label = "menu_highlight_y"
-    )
-    val pillAlpha by animateFloatAsState(
-        targetValue = if (activeIdx >= 0) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.90f, stiffness = 620f),
-        label = "menu_highlight_alpha"
-    )
-
-    val pillFill = if (colors.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
-    val pillRim = if (colors.isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.65f)
-
-    Box(
-        modifier = modifier
-            .width(width)
-            .padding(horizontal = padH, vertical = padV)
-            .pointerInput(items, itemHeightPx) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    fun indexAt(y: Float): Int {
-                        val idx = (y / itemHeightPx).toInt()
-                        return if (idx in items.indices) idx else -1
+    AnimatedContent(
+        targetState = activeSubmenu,
+        transitionSpec = {
+            if (targetState != null) {
+                (slideInHorizontally(tween(200)) { it / 3 } + fadeIn(tween(170))) togetherWith
+                    (slideOutHorizontally(tween(180)) { -it / 4 } + fadeOut(tween(130)))
+            } else {
+                (slideInHorizontally(tween(200)) { -it / 3 } + fadeIn(tween(170))) togetherWith
+                    (slideOutHorizontally(tween(180)) { it / 4 } + fadeOut(tween(130)))
+            }
+        },
+        modifier = modifier.width(width),
+        label = "glass_menu_level"
+    ) { sub ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 6.dp)
+        ) {
+            if (sub != null) {
+                TapMenuRow(
+                    icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                    label = sub.label,
+                    tint = colors.secondaryLabel,
+                    textColor = colors.secondaryLabel,
+                    trailingChevron = false,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        activeSubmenu = null
                     }
-                    var current = indexAt(down.position.y)
-                    if (current != activeIdx) {
-                        activeIdx = current
-                        if (current >= 0) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                    thickness = 0.5.dp,
+                    color = colors.separator
+                )
+                sub.subItems.orEmpty().forEachIndexed { idx, child ->
+                    if (child.dividerBefore && idx > 0) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                            thickness = 0.5.dp,
+                            color = colors.separator
+                        )
                     }
-                    var releasedInside = false
-                    try {
-                        while (true) {
-                            val ev = awaitPointerEvent(PointerEventPass.Main)
-                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.firstOrNull()
-                            if (ch == null || !ch.pressed) {
-                                if (ch != null) {
-                                    val insideX = ch.position.x in -16f..(size.width + 16f)
-                                    val idx = if (insideX) indexAt(ch.position.y) else -1
-                                    current = idx
-                                    releasedInside = idx in items.indices
-                                    ch.consume()
-                                }
-                                break
-                            }
-                            ch.consume()
-                            val insideX = ch.position.x in -24f..(size.width + 24f)
-                            val nextIdx = if (insideX) indexAt(ch.position.y) else -1
-                            if (nextIdx != current) {
-                                current = nextIdx
-                                activeIdx = nextIdx
-                                if (nextIdx >= 0) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    TapMenuRow(
+                        icon = child.icon,
+                        label = child.label,
+                        tint = if (child.destructive) colors.red else colors.secondaryLabel,
+                        textColor = if (child.destructive) colors.red else colors.label,
+                        trailingChevron = false,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            child.onClick()
+                        }
+                    )
+                }
+            } else {
+                items.forEachIndexed { idx, item ->
+                    if (item.dividerBefore && idx > 0) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                            thickness = 0.5.dp,
+                            color = colors.separator
+                        )
+                    }
+                    val hasSub = !item.subItems.isNullOrEmpty()
+                    TapMenuRow(
+                        icon = item.icon,
+                        label = item.label,
+                        tint = if (item.destructive) colors.red else colors.secondaryLabel,
+                        textColor = if (item.destructive) colors.red else colors.label,
+                        trailingChevron = hasSub,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (hasSub) {
+                                activeSubmenu = item
+                            } else {
+                                item.onClick()
                             }
                         }
-                    } finally {
-                        activeIdx = -1
-                    }
-                    if (releasedInside && current in items.indices) {
-                        items[current].onClick()
-                    }
+                    )
                 }
             }
-    ) {
-        // Spring-sliding Liquid Glass selection pill behind the items
-        if (pillAlpha > 0.01f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(itemHeight)
-                    .graphicsLayer {
-                        translationY = pillY
-                        alpha = pillAlpha
-                    }
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(pillFill)
-                    .border(0.6.dp, pillRim, RoundedCornerShape(14.dp))
-            )
         }
+    }
+}
 
-        Column(modifier = Modifier.fillMaxWidth()) {
-            items.forEachIndexed { idx, item ->
-                if (item.dividerBefore && idx > 0) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 10.dp),
-                        thickness = 0.5.dp,
-                        color = colors.separator
-                    )
-                }
-                val isHot = idx == activeIdx
-                val ink = if (item.destructive) colors.red else colors.label
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(itemHeight)
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(
-                        imageVector = item.icon,
-                        contentDescription = null,
-                        tint = if (item.destructive) colors.red else if (isHot) colors.blue else colors.secondaryLabel,
-                        modifier = Modifier.size(19.dp)
-                    )
-                    Text(
-                        text = item.label,
-                        fontFamily = IosFontFamily,
-                        fontWeight = if (isHot) FontWeight.SemiBold else FontWeight.Medium,
-                        fontSize = 15.sp,
-                        color = ink
-                    )
-                }
-            }
+@Composable
+private fun TapMenuRow(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    textColor: Color,
+    trailingChevron: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressBg = if (pressed) {
+        if (colors.isDark) Color.White.copy(alpha = 0.13f) else Color.Black.copy(alpha = 0.07f)
+    } else {
+        Color.Transparent
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(42.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(pressBg)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(11.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(19.dp)
+        )
+        Text(
+            text = label,
+            fontFamily = IosFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 15.sp,
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (trailingChevron) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = colors.tertiaryLabel,
+                modifier = Modifier.size(17.dp)
+            )
         }
     }
 }

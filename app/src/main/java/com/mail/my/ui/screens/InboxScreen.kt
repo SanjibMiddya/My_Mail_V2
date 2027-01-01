@@ -95,6 +95,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.mail.my.ui.components.LiveAmbientGlassCard
+import com.mail.my.ui.components.GlassMailSearchDock
 import com.mail.my.data.model.MailCategory
 import com.mail.my.data.model.MailItem
 import com.mail.my.data.model.SearchField
@@ -425,26 +427,6 @@ fun InboxScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            AnimatedVisibility(
-                visible = searchOpen,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
-            ) {
-                val fieldItems = remember { SearchField.entries.map { it.label } }
-                val selIdx = activeSearchField?.ordinal ?: -1
-                IosLiquidGlassSegmentedControl(
-                    items = fieldItems,
-                    selectedIndex = selIdx,
-                    onSelectIndex = { idx ->
-                        val picked = SearchField.entries.getOrNull(idx)
-                        activeSearchField = if (activeSearchField == picked) null else picked
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    height = 40.dp,
-                    fontSize = 13.sp
-                )
-            }
-
             if (selectMode && !searchOpen) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -492,118 +474,31 @@ fun InboxScreen(
                     }
                 }
             } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (!searchOpen) {
-                        IosLiquidGlassCircleButton(
-                            icon = Icons.Rounded.FilterList,
-                            contentDescription = "Filter unread",
-                            onClick = { unreadFilterOn = !unreadFilterOn },
-                            backdrop = listBackdrop,
-                            hazeState = screenHaze,
-                            size = 46.dp,
-                            iconSize = 21.dp,
-                            iconTint = if (unreadFilterOn) Color.White else colors.label,
-                            surfaceColor = if (unreadFilterOn) Color(0xFF0A84FF).copy(alpha = 0.88f) else null
-                        )
-                    }
-
-                    IosLiquidGlassPill(
-                        modifier = Modifier.weight(1f),
-                        backdrop = listBackdrop,
-                        hazeState = screenHaze,
-                        height = 46.dp,
-                        cornerRadius = 23.dp,
-                        contentPadding = PaddingValues(horizontal = 14.dp),
-                        onClick = if (!searchOpen) { { searchOpen = true } } else null,
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = null,
-                                tint = colors.secondaryLabel,
-                                modifier = Modifier.size(19.dp)
-                            )
-                            if (searchOpen) {
-                                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                                    if (searchQuery.isEmpty()) {
-                                        Text(
-                                            text = activeSearchField?.let { "Search ${it.label}…" } ?: "Search Mail",
-                                            fontFamily = IosFontFamily,
-                                            fontSize = 16.sp,
-                                            color = colors.secondaryLabel
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = searchQuery,
-                                        onValueChange = { searchQuery = it },
-                                        singleLine = true,
-                                        textStyle = TextStyle(
-                                            fontFamily = IosFontFamily,
-                                            fontSize = 16.sp,
-                                            color = colors.label
-                                        ),
-                                        cursorBrush = SolidColor(colors.blue),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
-
-                            } else {
-                                Text(
-                                    text = "Search",
-                                    fontFamily = IosFontFamily,
-                                    fontSize = 16.sp,
-                                    color = colors.secondaryLabel
-                                )
-                            }
-                        }
-                    }
-
-                    // Animated `pinch_right` Crystal Clear-Query Droplet (splits smoothly out when typing!)
-                    AnimatedVisibility(
-                        visible = searchOpen && searchQuery.isNotEmpty(),
-                        enter = expandHorizontally(animationSpec = spring(dampingRatio = 0.76f, stiffness = 420f)) + scaleIn(initialScale = 0.45f) + fadeIn(),
-                        exit = shrinkHorizontally(animationSpec = spring(dampingRatio = 0.85f, stiffness = 480f)) + scaleOut(targetScale = 0.45f) + fadeOut()
-                    ) {
-                        IosLiquidGlassCircleButton(
-                            icon = Icons.Rounded.Close,
-                            contentDescription = "Clear search text",
-                            onClick = { searchQuery = "" },
-                            backdrop = listBackdrop,
-                            hazeState = screenHaze,
-                            size = 40.dp,
-                            iconSize = 18.dp,
-                            iconTint = colors.blue
-                        )
-                    }
-
-                    IosLiquidGlassCircleButton(
-                        icon = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Edit,
-                        contentDescription = if (searchOpen) "Close search" else "Compose",
-                        onClick = {
-                            if (searchOpen) {
-                                searchOpen = false
-                                searchQuery = ""
-                                activeSearchField = null
-                            } else {
-                                onCompose()
-                            }
-                        },
-                        backdrop = listBackdrop,
-                        hazeState = screenHaze,
-                        size = 46.dp,
-                        iconSize = 20.dp,
-                        iconTint = colors.label
-                    )
-                }
+                GlassMailSearchDock(
+                    searchOpen = searchOpen,
+                    searchQuery = searchQuery,
+                    activeSearchField = activeSearchField,
+                    results = displayed,
+                    unreadFilterOn = unreadFilterOn,
+                    backdrop = listBackdrop,
+                    hazeState = screenHaze,
+                    onToggleUnreadFilter = { unreadFilterOn = !unreadFilterOn },
+                    onOpenSearch = { searchOpen = true },
+                    onCloseSearch = {
+                        searchOpen = false
+                        searchQuery = ""
+                        activeSearchField = null
+                    },
+                    onQueryChange = { searchQuery = it },
+                    onSelectField = { activeSearchField = it },
+                    onOpenMessage = { msg ->
+                        searchOpen = false
+                        searchQuery = ""
+                        activeSearchField = null
+                        onOpenMessage(msg)
+                    },
+                    onCompose = onCompose
+                )
             }
         }
     }
@@ -696,23 +591,15 @@ private fun PriorityCard(
     onOpen: (MailItem) -> Unit
 ) {
     val colors = LocalAppColors.current
-    val cardBrush = if (colors.isDark) {
-        Brush.linearGradient(
-            listOf(Color(0xFF281F2D), Color(0xFF1A1E2B), Color(0xFF162034))
-        )
-    } else {
-        Brush.linearGradient(
-            listOf(Color(0xFFF9F3FA), Color(0xFFF2F6FF))
-        )
-    }
 
+    LiveAmbientGlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 26.dp
+    ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(cardBrush)
-            .border(0.75.dp, colors.separator, RoundedCornerShape(24.dp))
-            .padding(14.dp)
+            .padding(15.dp)
     ) {
         Row(
             modifier = Modifier
@@ -782,6 +669,7 @@ private fun PriorityCard(
                 }
             }
         }
+    }
     }
 }
 

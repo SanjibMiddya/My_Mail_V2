@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.mail.my.ui.shaders.pageGatherLeanEffect
 import com.mail.my.data.model.MailItem
 import com.mail.my.data.model.SampleMailData
 import com.mail.my.data.settings.AuroraPalette
@@ -164,12 +165,33 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
     var welcomeRevealOriginPx by remember { mutableStateOf<Offset?>(null) }
     val welcomeRevealAnim = remember { Animatable(0f) }
 
-    // Stacked Liquid Glass Toast queue
+    // Stacked Liquid Glass Toast queue + Page Gather Lean (`video_4.mp4`!)
     var toasts by remember { mutableStateOf(listOf<GlassToastItem>()) }
-    val showToast: (String, ImageVector, Color) -> Unit = { msg, icon, accent ->
-        val item = GlassToastItem(id = System.nanoTime(), message = msg, icon = icon, accent = accent)
-        toasts = (toasts + item).takeLast(4)
+    val toastGatherAnim = remember { Animatable(0f) }
+    var toastGatherToken by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(toastGatherToken) {
+        if (toastGatherToken > 0) {
+            toastGatherAnim.snapTo(0f)
+            toastGatherAnim.animateTo(0.58f, tween(durationMillis = 220))
+            toastGatherAnim.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 260f))
+        }
     }
+
+    val showToast: (String, String, ImageVector, Color, String?, (() -> Unit)?) -> Unit =
+        { title, desc, icon, accent, actionLabel, onAction ->
+            val item = GlassToastItem(
+                id = System.nanoTime(),
+                title = title,
+                description = desc,
+                icon = icon,
+                accent = accent,
+                actionLabel = actionLabel,
+                onAction = onAction
+            )
+            toasts = (toasts + item).takeLast(5)
+            toastGatherToken += 1
+        }
 
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -358,6 +380,11 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
+                            .pageGatherLeanEffect(
+                                gather = toastGatherAnim.value,
+                                haze = toastGatherAnim.value * 0.72f,
+                                originPx = Offset(screenW * 0.5f, screenH * 0.08f)
+                            )
                             .graphicsLayer {
                                 val s = 1f - safeRecession * 0.07f
                                 scaleX = s
@@ -426,20 +453,20 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                                         },
                                         onToggleRead = { id ->
                                             messages = messages.map { if (it.id == id) it.copy(isUnread = !it.isUnread) else it }
-                                            showToast("Updated read status", Icons.Rounded.MarkEmailRead, Color(0xFF0A84FF))
+                                            showToast("Updated read status", "Message status synced", Icons.Rounded.MarkEmailRead, Color(0xFF0A84FF), "Undo") { messages = messages.map { if (it.id == id) it.copy(isUnread = !it.isUnread) else it } }
                                         },
                                         onToggleFlag = { id ->
                                             messages = messages.map { if (it.id == id) it.copy(isFlagged = !it.isFlagged) else it }
-                                            showToast("Flag updated", Icons.Rounded.Flag, Color(0xFFFF9F0A))
+                                            showToast("Flag updated", "Saved to Flagged mailbox", Icons.Rounded.Flag, Color(0xFFFF9F0A), "Undo") { messages = messages.map { if (it.id == id) it.copy(isFlagged = !it.isFlagged) else it } }
                                         },
                                         onTrash = { id ->
                                             messages = messages.filterNot { it.id == id }
                                             if (openMessageId == id) openMessageId = null
-                                            showToast("Moved to Trash", Icons.Rounded.DeleteOutline, Color(0xFFFF453A))
+                                            showToast("Moved to Trash", "Removed from Inbox", Icons.Rounded.DeleteOutline, Color(0xFFFF453A), null, null)
                                         },
                                         onMarkAllRead = {
                                             messages = messages.map { it.copy(isUnread = false) }
-                                            showToast("All messages marked as read", Icons.Rounded.CheckCircle, Color(0xFF30D158))
+                                            showToast("Inbox cleared", "All messages marked as read", Icons.Rounded.CheckCircle, Color(0xFF30D158), null, null)
                                         },
                                         onCompose = {
                                             composeReplyTo = ""
@@ -451,9 +478,12 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                                             val next = if (isDark) ThemeMode.LIGHT else ThemeMode.DARK
                                             switchThemeWithTopSweep(next)
                                             showToast(
-                                                if (next == ThemeMode.DARK) "Switched to Dark Mode" else "Switched to Light Mode",
+                                                if (next == ThemeMode.DARK) "Dark Mode" else "Light Mode",
+                                                "Appearance updated",
                                                 Icons.Rounded.AutoAwesome,
-                                                Color(0xFFBF5AF2)
+                                                Color(0xFFBF5AF2),
+                                                null,
+                                                null
                                             )
                                         }
                                     )
@@ -517,13 +547,13 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                                         onToggleFlag = {
                                             val id = openMessage.id
                                             messages = messages.map { if (it.id == id) it.copy(isFlagged = !it.isFlagged) else it }
-                                            showToast("Flag updated", Icons.Rounded.Flag, Color(0xFFFF9F0A))
+                                            showToast("Flag updated", "Saved to Flagged mailbox", Icons.Rounded.Flag, Color(0xFFFF9F0A), "Undo") { messages = messages.map { if (it.id == id) it.copy(isFlagged = !it.isFlagged) else it } }
                                         },
                                         onDelete = {
                                             val id = openMessage.id
                                             messages = messages.filterNot { it.id == id }
                                             openMessageId = null
-                                            showToast("Moved to Trash", Icons.Rounded.DeleteOutline, Color(0xFFFF453A))
+                                            showToast("Moved to Trash", "Removed from Inbox", Icons.Rounded.DeleteOutline, Color(0xFFFF453A), null, null)
                                         }
                                     )
 
@@ -617,7 +647,7 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                                 )
                                 messages = listOf(newItem) + messages
                                 showCompose = false
-                                showToast("Message sent", Icons.AutoMirrored.Rounded.Send, Color(0xFF0A84FF))
+                                showToast("Message sent", "Saved to Sent mailbox", Icons.AutoMirrored.Rounded.Send, Color(0xFF0A84FF), "View", null)
                             }
                         )
                     }
@@ -672,7 +702,8 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
                 // Stacked Floating iOS 27 Liquid Glass Toasts
                 LiquidGlassToastHost(
                     toasts = toasts,
-                    onDismiss = { id -> toasts = toasts.filterNot { it.id == id } }
+                    onDismiss = { id -> toasts = toasts.filterNot { it.id == id } },
+                    onClearAll = { toasts = emptyList() }
                 )
 
                 // Tight 7-Lump OKLab Aurora Rim + Starry Wave Particles

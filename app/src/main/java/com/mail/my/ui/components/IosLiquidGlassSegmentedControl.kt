@@ -279,8 +279,8 @@ fun IosLiquidGlassSegmentedControl(
                         val stretch = abs(animatedVelNorm) * 0.03f * morphProgress
                         translationX = insetPx + slotWidthPx * pos
                         translationY = insetPx
-                        scaleX = (1f + 0.04f * morphProgress + stretch).coerceIn(1f, 1.07f)
-                        scaleY = (1f - stretch * 1.4f).coerceIn(0.95f, 1.0f)
+                        scaleX = (1f + 0.08f * morphProgress + stretch).coerceIn(1f, 1.12f)
+                        scaleY = (1f + 0.18f * morphProgress - stretch * 0.9f).coerceIn(0.98f, 1.20f)
                     }
                     .width(slotWidth)
                     .height(pillHeight)
@@ -292,7 +292,7 @@ fun IosLiquidGlassSegmentedControl(
                                 vibrancy()
                             }
                             if (synced != null) {
-                                val effBlurPx = synced.blurRadiusDp.dp.toPx()
+                                val effBlurPx = (synced.blurRadiusDp * (1f - morphProgress * 0.85f) + 0.7f * morphProgress).dp.toPx()
                                 if (effBlurPx > 0.5f) {
                                     blur(effBlurPx)
                                 }
@@ -314,8 +314,8 @@ fun IosLiquidGlassSegmentedControl(
                                 blur(8.dp.toPx())
                             } else {
                                 lens(
-                                    refractionHeight = 10.dp.toPx() * morphProgress,
-                                    refractionAmount = 16.dp.toPx() * morphProgress,
+                                    refractionHeight = 14.dp.toPx() * morphProgress,
+                                    refractionAmount = 24.dp.toPx() * morphProgress,
                                     depthEffect = true,
                                     chromaticAberration = true
                                 )
@@ -345,7 +345,7 @@ fun IosLiquidGlassSegmentedControl(
                         },
                         onDrawSurface = {
                             if (synced != null) {
-                                drawRect(synced.surfaceColor.copy(alpha = synced.surfaceColor.alpha * morphProgress))
+                                drawRect(synced.surfaceColor.copy(alpha = (synced.surfaceColor.alpha * 0.25f * morphProgress).coerceAtLeast(0.02f)))
                             } else {
                                 val surfaceAlpha = if (controlsStyleState.value == GlassSurfaceStyle.FROSTED) {
                                     (if (isDark) 0.24f else 0.56f) * morphProgress

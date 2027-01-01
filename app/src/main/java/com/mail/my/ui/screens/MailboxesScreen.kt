@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.mail.my.ui.components.GlassCounter
 import com.mail.my.data.model.MailAccount
 import com.mail.my.data.model.MailItem
 import com.mail.my.ui.components.IosLiquidGlassCircleButton
@@ -378,9 +379,8 @@ private fun MailboxRow(
                 modifier = Modifier.weight(1f)
             )
             if (count > 0) {
-                Text(
-                    text = count.toString(),
-                    fontFamily = IosFontFamily,
+                GlassCounter(
+                    value = count,
                     fontSize = 15.sp,
                     color = colors.secondaryLabel
                 )
