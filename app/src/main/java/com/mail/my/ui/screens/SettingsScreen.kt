@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,9 +39,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.kyant.capsule.ContinuousRoundedRectangle
+import com.mail.my.data.model.DynamicTypeOptions
 import com.mail.my.data.model.ThemeMode
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.IosCardGroupSpacing
+import io.github.neoruaa.glasmio.core.IosDynamicTypeSize
 import io.github.neoruaa.glasmio.core.IosPageHorizontalPadding
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassAppearance
@@ -63,6 +64,7 @@ import io.github.neoruaa.glasmio.scaffold.rememberGlasmioTitleTransitionState
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedTableFooter
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
+import io.github.neoruaa.glasmio.ui.GlasmioPopUpButton
 import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
 import io.github.neoruaa.glasmio.ui.GlasmioSlider
 import kotlin.math.roundToInt
@@ -71,24 +73,27 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
+    dynamicTypeSize: IosDynamicTypeSize,
+    onDynamicTypeSizeChange: (IosDynamicTypeSize) -> Unit,
     adaptiveGlass: Boolean,
     onAdaptiveGlassChange: (Boolean) -> Unit,
     glassDiffusion: Float,
     onGlassDiffusionChange: (Float) -> Unit,
     progressiveTopBarBlur: Boolean,
     onProgressiveTopBarBlurChange: (Boolean) -> Unit,
-    detachSearchItem: Boolean,
-    onDetachSearchItemChange: (Boolean) -> Unit,
-    alwaysExpandNavBar: Boolean,
-    onAlwaysExpandNavBarChange: (Boolean) -> Unit,
     reduceTransparency: Boolean,
     onReduceTransparencyChange: (Boolean) -> Unit,
     hdrEffects: Boolean,
     onHdrEffectsChange: (Boolean) -> Unit,
+    liveUpdatesEnabled: Boolean,
+    onLiveUpdatesEnabledChange: (Boolean) -> Unit,
+    onTestOtpLiveUpdate: () -> Unit,
+    onTestDownloadLiveUpdate: () -> Unit,
     headerPadding: PaddingValues,
     bottomPadding: Dp,
     onBindPageScroll: (ScrollableState?) -> Unit,
     onCollapseChanged: (Float) -> Unit,
+    onOpenAddAccount: () -> Unit,
     onOpenGlassStudio: () -> Unit,
     onReplayWelcome: () -> Unit
 ) {
@@ -107,7 +112,7 @@ fun SettingsScreen(
         start = IosPageHorizontalPadding,
         top = headerPadding.calculateTopPadding(),
         end = IosPageHorizontalPadding,
-        bottom = bottomPadding + 24.dp
+        bottom = bottomPadding + 28.dp
     )
 
     GlasmioPageBody(
@@ -138,7 +143,7 @@ fun SettingsScreen(
 
             item(key = "sec_appearance") {
                 Column(Modifier.fillMaxWidth()) {
-                    GlasmioPreferenceGroupTitle("Appearance")
+                    GlasmioPreferenceGroupTitle("Appearance & Liquid Glass")
                     GlasmioGroupedList {
                         GlasmioListRow(
                             title = "Theme",
@@ -154,7 +159,7 @@ fun SettingsScreen(
                         )
                         val diffPct = (glassDiffusion * 100f).roundToInt()
                         val diffLabel = when {
-                            diffPct <= 20 -> "Clear ($diffPct%)"
+                            diffPct <= 20 -> "Ultra Clear ($diffPct%)"
                             diffPct >= 80 -> "Tinted ($diffPct%)"
                             else -> "Balanced ($diffPct%)"
                         }
@@ -170,16 +175,27 @@ fun SettingsScreen(
                                 )
                             }
                         )
+                        GlasmioListRow(
+                            title = "Text Size (Dynamic Type)",
+                            trailing = {
+                                GlasmioPopUpButton(
+                                    selected = dynamicTypeSize,
+                                    items = DynamicTypeOptions,
+                                    onSelected = onDynamicTypeSizeChange,
+                                    label = { it.displayName }
+                                )
+                            }
+                        )
                         GlasmioSwitchPreference(
                             title = { Text("Adaptive Glass") },
-                            description = "Automatically adapt glass & foreground between light and dark based on live background luminance",
+                            description = "Automatically adapt glass & foreground to live background brightness",
                             checked = adaptiveGlass && !reduceTransparency,
                             onCheckedChange = onAdaptiveGlassChange,
                             isEnabled = !reduceTransparency
                         )
                         GlasmioSwitchPreference(
                             title = { Text("TopAppBar Progressive Blur") },
-                            description = "Switch page and sheet headers between UIKit scroll-edge and progressive blur",
+                            description = "Switch page headers between UIKit scroll-edge and progressive blur",
                             checked = progressiveTopBarBlur,
                             onCheckedChange = onProgressiveTopBarBlurChange
                         )
@@ -198,36 +214,48 @@ fun SettingsScreen(
                 }
             }
 
-            item(key = "sec_navigation") {
+            item(key = "sec_live_updates") {
                 Column(Modifier.fillMaxWidth()) {
-                    GlasmioPreferenceGroupTitle("Navigation Bar")
+                    GlasmioPreferenceGroupTitle("Android 16 Live Updates")
                     GlasmioGroupedList {
                         GlasmioSwitchPreference(
-                            title = { Text("Detach Search Button") },
-                            description = "Float Search as a separate liquid capsule that merges when dragged into",
-                            checked = detachSearchItem,
-                            onCheckedChange = onDetachSearchItemChange,
+                            title = { Text("Enable Live Updates") },
+                            description = "Show status-bar pills for OTP codes (with Copy button), Undo Send timers & downloads",
+                            checked = liveUpdatesEnabled,
+                            onCheckedChange = onLiveUpdatesEnabledChange,
                             showTopSeparator = false
                         )
-                        GlasmioSwitchPreference(
-                            title = { Text("Always Expand Navigation Bar") },
-                            description = "Disable automatic scroll-away compaction into a floating circle",
-                            checked = alwaysExpandNavBar,
-                            onCheckedChange = onAlwaysExpandNavBarChange
+                        GlasmioPreferenceEntry(
+                            title = { Text("Test OTP Live Update (849206)") },
+                            description = "Posts live OTP status-bar pill with one-tap Copy button",
+                            icon = { SfIcon("key.fill", null, tint = colors.accent) },
+                            onClick = onTestOtpLiveUpdate
+                        )
+                        GlasmioPreferenceEntry(
+                            title = { Text("Test Attachment Download Live Update") },
+                            description = "Posts segmented Android 16 ProgressStyle download chip",
+                            icon = { SfIcon("arrow.down.circle", null, tint = Color(0xFF5856D6)) },
+                            onClick = onTestDownloadLiveUpdate
                         )
                     }
                 }
             }
 
-            item(key = "sec_glass_studio") {
+            item(key = "sec_accounts_engine") {
                 Column(Modifier.fillMaxWidth()) {
-                    GlasmioPreferenceGroupTitle("Glasmio 0.1.8 Engine")
+                    GlasmioPreferenceGroupTitle("Accounts & Glasmio 0.1.8")
                     GlasmioGroupedList {
+                        GlasmioPreferenceEntry(
+                            title = { Text("Add Mail Account") },
+                            description = "Google, Outlook, Yahoo, iCloud or IMAP/SMTP",
+                            icon = { SfIcon("plus.circle.fill", null, tint = colors.accent) },
+                            showTopSeparator = false,
+                            onClick = onOpenAddAccount
+                        )
                         GlasmioPreferenceEntry(
                             title = { Text("Adaptive & Material Glass Preview") },
                             description = "Drag glass across light/dark surfaces & inspect Small, Medium, Large and Clear recipes",
                             icon = { SfIcon("sparkles", null, tint = colors.accent) },
-                            showTopSeparator = false,
                             onClick = onOpenGlassStudio
                         )
                         GlasmioPreferenceEntry(
@@ -236,31 +264,25 @@ fun SettingsScreen(
                             onClick = onReplayWelcome
                         )
                         GlasmioPreferenceEntry(
-                            title = { Text("Framework") },
+                            title = { Text("Engine") },
                             trailingContent = {
-                                Text("Glasmio 0.1.8", style = IosTypography.body, color = colors.secondaryContent)
+                                Text("Glasmio 0.1.8 · UI Freeze", style = IosTypography.body, color = colors.secondaryContent)
                             }
                         )
                     }
-                    GlasmioGroupedTableFooter("All controls, optical lenses, adaptive luminance, navigation compaction and C++ SDF menus are powered natively by Glasmio 0.1.8.")
+                    GlasmioGroupedTableFooter("iOS 27 Apple Mail UI Freeze + 3D Native Pickers + Android 16 Live Updates.")
                 }
             }
         }
     }
 }
 
-/**
- * Interactive Adaptive Glass & Material Size Lab straight from Glasmio Demo:
- * Lets you drag a live Adaptive Glass surface across dark/light/color zones and compare
- * RegularSmall, RegularMedium, RegularLarge, and Clear optical recipes side-by-side!
- */
 @Composable
 fun GlassMaterialStudioScreen(
     headerPadding: PaddingValues,
     bottomPadding: Dp,
     onCollapseChanged: (Float) -> Unit
 ) {
-    val colors = GlasmioTheme.colors
     SideEffect { onCollapseChanged(1f) }
 
     var posX by remember { mutableFloatStateOf(0.5f) }
@@ -307,7 +329,6 @@ fun GlassMaterialStudioScreen(
                     LocalGlassAppearance provides LocalGlassAppearance.current.copy(adaptiveColorScheme = true),
                     LocalGlassAdaptiveLuminanceRange provides (0.2f..0.5f)
                 ) {
-                    // Draggable Adaptive Glass block (exact Glasmio AdaptiveGlassDemo!)
                     GlassSurface(
                         backdrop = hostBackdrop,
                         material = NavigationGlassMaterial.RegularMedium,
@@ -335,24 +356,15 @@ fun GlassMaterialStudioScreen(
                         }
                     }
 
-                    // Bottom row comparing Small / Medium / Large / Clear recipes!
                     Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth(),
+                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             MaterialSampleTile("Small", NavigationGlassMaterial.RegularSmall, hostBackdrop, Modifier.weight(1f))
                             MaterialSampleTile("Medium", NavigationGlassMaterial.RegularMedium, hostBackdrop, Modifier.weight(1f))
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             MaterialSampleTile("Large", NavigationGlassMaterial.RegularLarge, hostBackdrop, Modifier.weight(1f))
                             MaterialSampleTile("Clear", NavigationGlassMaterial.Clear, hostBackdrop, Modifier.weight(1f))
                         }

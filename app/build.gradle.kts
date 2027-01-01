@@ -18,8 +18,8 @@ android {
         applicationId = "com.mail.my"
         minSdk = 31
         targetSdk = 37
-        versionCode = 303
-        versionName = "2.2.0-glasmio-full"
+        versionCode = 310
+        versionName = "2.3.0-ui-freeze"
     }
 
     signingConfigs {

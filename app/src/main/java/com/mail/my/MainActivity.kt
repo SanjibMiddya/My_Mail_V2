@@ -1,20 +1,24 @@
 package com.mail.my
 
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedContentTransitionScope
-import androidx.compose.animation.ContentTransform
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,40 +26,31 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.captionBar
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -65,27 +60,41 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.view.WindowCompat
 import androidx.navigation3.runtime.NavEntry
-import androidx.navigation3.runtime.rememberDecoratedNavEntries
-import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
-import androidx.navigation3.scene.Scene
+import com.kyant.capsule.ContinuousRoundedRectangle
+import com.mail.my.data.model.DraftSnapshot
+import com.mail.my.data.model.InboxViewMode
 import com.mail.my.data.model.MailCategory
+import com.mail.my.data.model.MailFilterConfig
 import com.mail.my.data.model.MailItem
 import com.mail.my.data.model.SampleMailData
-import com.mail.my.data.model.SearchScope
+import com.mail.my.data.model.SearchFilterToken
+import com.mail.my.data.model.SearchMailboxScope
 import com.mail.my.data.model.ThemeMode
+import com.mail.my.notifications.MailLiveUpdateManager
+import com.mail.my.ui.components.AboutCategoriesSheet
+import com.mail.my.ui.components.AddAccountFlowSheet
+import com.mail.my.ui.components.CategorizeSenderSheet
+import com.mail.my.ui.components.FiltersSheet
+import com.mail.my.ui.components.LiquidGlassToastHost
+import com.mail.my.ui.components.NewMailboxSheet
+import com.mail.my.ui.components.ReaderReplyActionSheet
+import com.mail.my.ui.components.RemindMeSheet
+import com.mail.my.ui.components.VipListSheet
+import com.mail.my.ui.components.rememberLiquidGlassToastHostState
+import com.mail.my.ui.screens.AppleMailConversationRow
 import com.mail.my.ui.screens.ComposeSheet
 import com.mail.my.ui.screens.GlassMaterialStudioScreen
-import com.mail.my.ui.screens.GlasmioMailRow
 import com.mail.my.ui.screens.InboxScreen
 import com.mail.my.ui.screens.MailboxesScreen
 import com.mail.my.ui.screens.SettingsScreen
@@ -94,16 +103,19 @@ import com.mail.my.ui.screens.WelcomeScreen
 import com.mail.my.ui.screens.welcomeWaveRevealEffect
 import io.github.neoruaa.glasmio.core.GlassAppearance
 import io.github.neoruaa.glasmio.core.GlasmioTheme
-import io.github.neoruaa.glasmio.core.IosPageHorizontalPadding
+import io.github.neoruaa.glasmio.core.IosDynamicTypeSize
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.glasmioColorScheme
 import io.github.neoruaa.glasmio.core.glasmioTypography
-import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import io.github.neoruaa.glasmio.core.systemGray5
+import io.github.neoruaa.glasmio.glass.GlassEmphasis
+import io.github.neoruaa.glasmio.glass.GlassSurface
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
-import io.github.neoruaa.glasmio.glass.GlasmioTopBarEffect
 import io.github.neoruaa.glasmio.glass.GlasmioToolbarContactRow
+import io.github.neoruaa.glasmio.glass.GlasmioTopBarEffect
 import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
 import io.github.neoruaa.glasmio.glass.LocalGlasmioTopBarEffect
+import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import io.github.neoruaa.glasmio.glass.rememberDetachedSharedGlassBackdrop
 import io.github.neoruaa.glasmio.glass.rememberGlasmioMenuAnchorState
 import io.github.neoruaa.glasmio.glass.rememberSharedGlassBackdrop
@@ -112,9 +124,6 @@ import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.configureGlassDynamicRange
 import io.github.neoruaa.glasmio.icons.GlasmioIconProvider
 import io.github.neoruaa.glasmio.icons.SfIcon
-import io.github.neoruaa.glasmio.icons.SfSymbol
-import io.github.neoruaa.glasmio.scaffold.GlasmioAdaptiveNavigationDefaults
-import io.github.neoruaa.glasmio.scaffold.GlasmioAdaptiveNavigationScaffold
 import io.github.neoruaa.glasmio.scaffold.GlasmioContentUnavailableConfiguration
 import io.github.neoruaa.glasmio.scaffold.GlasmioContentUnavailableView
 import io.github.neoruaa.glasmio.scaffold.GlasmioFloatingSearch
@@ -123,69 +132,36 @@ import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderGroup
 import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderScrollState
 import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderSpec
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationBackMenu
-import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationBarWithTrailingItem
-import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationLayout
-import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationOperation
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationScaffold
 import io.github.neoruaa.glasmio.scaffold.GlasmioPageTitle
-import io.github.neoruaa.glasmio.scaffold.glasmioNavigationBarBottomMargin
-import io.github.neoruaa.glasmio.scaffold.glasmioNavigationBarStyle
-import io.github.neoruaa.glasmio.scaffold.glasmioNavigationLayout
 import io.github.neoruaa.glasmio.scaffold.glasmioNavigationScrollHint
-import io.github.neoruaa.glasmio.scaffold.navigation.GlasmioDecoratedNavDisplay
+import io.github.neoruaa.glasmio.scaffold.navigation.GlasmioNavDisplay
 import io.github.neoruaa.glasmio.scaffold.navigation.GlasmioNavHeaderMotion
-import io.github.neoruaa.glasmio.scaffold.navigation.iosPopTransitionSpec
-import io.github.neoruaa.glasmio.scaffold.navigation.iosPredictivePopTransitionSpec
-import io.github.neoruaa.glasmio.scaffold.navigation.iosTransitionSpec
-import io.github.neoruaa.glasmio.scaffold.rememberGlasmioAdaptiveNavigationState
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioFlingBehavior
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioNavigationScrollState
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioSearchTransition
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
 import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
-import io.github.neoruaa.glasmio.ui.GlasmioBarButtonItemBadge
 import io.github.neoruaa.glasmio.ui.GlasmioBottomToolbar
 import io.github.neoruaa.glasmio.ui.GlasmioButton
+import io.github.neoruaa.glasmio.ui.GlasmioButtonSize
 import io.github.neoruaa.glasmio.ui.GlasmioCascadingMenu
 import io.github.neoruaa.glasmio.ui.GlasmioCascadingMenuItem
-import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
-import io.github.neoruaa.glasmio.ui.GlasmioNavigationBarStyle
-import io.github.neoruaa.glasmio.ui.GlasmioNavigationIcon
-import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
-import io.github.neoruaa.glasmio.ui.GlasmioSidebarRow
-import io.github.neoruaa.glasmio.ui.GlasmioSidebarSearchField
-import io.github.neoruaa.glasmio.ui.GlasmioSidebarSectionHeader
-import io.github.neoruaa.glasmio.ui.GlasmioSidebarToggleIcon
-import io.github.neoruaa.glasmio.ui.GlasmioSidebarToolbar
-import io.github.neoruaa.glasmio.ui.GlasmioTabBar
-import io.github.neoruaa.glasmio.ui.GlasmioTabBarDefaults
-import io.github.neoruaa.glasmio.ui.GlasmioTabItem
+import io.github.neoruaa.glasmio.ui.GlasmioSearchScopeBar
+import io.github.neoruaa.glasmio.ui.GlasmioSearchToken
 import io.github.neoruaa.glasmio.ui.GlasmioTextSelectionHost
-import io.github.neoruaa.glasmio.ui.GlasmioToastHost
-import io.github.neoruaa.glasmio.ui.rememberGlasmioToastHostState
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-private const val TAB_INBOX = "InboxTab"
-private const val TAB_MAILBOXES = "MailboxesTab"
-private const val TAB_FLAGGED = "FlaggedTab"
-private const val TAB_SETTINGS = "SettingsTab"
-private const val TAB_SEARCH = "SearchTab"
-
-private val ROOT_TABS = listOf(TAB_INBOX, TAB_MAILBOXES, TAB_FLAGGED, TAB_SETTINGS)
-
-private const val ROUTE_FOLDER_PREFIX = "folder|"
+private const val ROUTE_MAILBOXES = "mailboxes"
+private const val ROUTE_INBOX = "inbox"
 private const val ROUTE_READER_PREFIX = "reader|"
+private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_GLASS_STUDIO = "glass_studio"
-
-private fun entryKey(route: String, tab: String) = "$route#$tab"
-private fun String.routeOf() = substringBefore('#')
-private fun String.tabOf() = substringAfter('#', this)
-
-private fun AnimatedContentTransitionScope<Scene<String>>.rootTabTransition(): ContentTransform =
-    fadeIn() togetherWith fadeOut()
 
 class MainActivity : ComponentActivity() {
 
@@ -198,7 +174,7 @@ class MainActivity : ComponentActivity() {
         requestHighestRefreshRate()
 
         setContent {
-            MyMailPureGlasmioApp(
+            MyMailUiFreezeApp(
                 onWindowConfig = { dark, hdr ->
                     val controller = WindowCompat.getInsetsController(window, window.decorView)
                     controller.isAppearanceLightStatusBars = !dark
@@ -235,27 +211,26 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun MyMailPureGlasmioApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Boolean) -> Unit) {
+private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Boolean) -> Unit) {
     val context = LocalContext.current
     val systemDark = isSystemInDarkTheme()
     val scope = rememberCoroutineScope()
     val layoutDirection = LocalLayoutDirection.current
-    val navigationDensity = LocalDensity.current.density
 
-    // Glasmio 0.1.8 live appearance controls (ALL native Glasmio Demo toggles!)
+    // Appearance & Glasmio 0.1.8 Liquid Glass state
     var themeMode by remember { mutableStateOf(ThemeMode.SYSTEM) }
     val isDark = when (themeMode) {
         ThemeMode.SYSTEM -> systemDark
         ThemeMode.DARK -> true
         ThemeMode.LIGHT -> false
     }
+    var dynamicTypeSize by remember { mutableStateOf(IosDynamicTypeSize.Large) }
     var adaptiveGlass by remember { mutableStateOf(true) }
     var glassDiffusion by remember { mutableFloatStateOf(0.5f) }
     var progressiveTopBarBlur by remember { mutableStateOf(false) }
-    var detachSearchItem by remember { mutableStateOf(true) }
-    var alwaysExpandNavBar by remember { mutableStateOf(false) }
     var reduceTransparency by remember { mutableStateOf(false) }
     var hdrEffects by remember { mutableStateOf(false) }
+    var liveUpdatesEnabled by remember { mutableStateOf(true) }
 
     SideEffect { onWindowConfig(isDark, hdrEffects && !reduceTransparency) }
 
@@ -281,129 +256,232 @@ private fun MyMailPureGlasmioApp(onWindowConfig: (isDark: Boolean, hdrEnabled: B
         )
     }
 
+    // Runtime notification permission helper for Android 16 Live Updates
+    var pendingLiveAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) pendingLiveAction?.invoke()
+        pendingLiveAction = null
+    }
+    fun runWithNotifPermission(action: () -> Unit) {
+        if (!liveUpdatesEnabled) return
+        if (MailLiveUpdateManager.hasNotificationPermission(context)) {
+            action()
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pendingLiveAction = action
+            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     // Welcome overlay state
     var showWelcome by remember { mutableStateOf(true) }
     var revealingWelcome by remember { mutableStateOf(false) }
     var welcomeRevealOriginPx by remember { mutableStateOf<Offset?>(null) }
     val welcomeRevealAnim = remember { Animatable(0f) }
 
-    // Per-tab Navigation 3 back stacks (EXACT Glasmio sample/MainActivity.kt multi-tab model!)
-    var selectedTab by remember { mutableStateOf(TAB_INBOX) }
-    val tabStacks = remember {
-        mapOf(
-            TAB_INBOX to mutableStateListOf(entryKey(TAB_INBOX, TAB_INBOX)),
-            TAB_MAILBOXES to mutableStateListOf(entryKey(TAB_MAILBOXES, TAB_MAILBOXES)),
-            TAB_FLAGGED to mutableStateListOf(entryKey(TAB_FLAGGED, TAB_FLAGGED)),
-            TAB_SETTINGS to mutableStateListOf(entryKey(TAB_SETTINGS, TAB_SETTINGS))
-        )
-    }
-    val activeStack = tabStacks.getValue(selectedTab)
-    val currentKey = activeStack.last()
-    val currentRoute = currentKey.routeOf()
-    val isRootRoute = currentRoute in ROOT_TABS
-
+    // Authentic Apple Mail 3D BackStack: Mailboxes -> Inbox -> Reader / Settings / Glass Studio
+    val backStack = remember { mutableStateListOf(ROUTE_MAILBOXES, ROUTE_INBOX) }
+    val currentRoute = backStack.lastOrNull() ?: ROUTE_MAILBOXES
+    val headerMotion = remember { GlasmioNavHeaderMotion(ROUTE_INBOX) }
     val collapseMap = remember { mutableStateMapOf<String, Float>() }
     val pageScrollMap = remember { mutableStateMapOf<String, ScrollableState?>() }
 
-    val headerMotion = remember {
-        GlasmioNavHeaderMotion(currentKey) { from, to, pop ->
-            val f = from as String
-            val t = to as String
-            if (f.tabOf() != t.tabOf()) GlasmioNavigationOperation.Tab
-            else if (pop) GlasmioNavigationOperation.Pop
-            else GlasmioNavigationOperation.Push
-        }
-    }
+    val navigationScrollState = rememberGlasmioNavigationScrollState(
+        scrollState = pageScrollMap[currentRoute],
+        enabled = !showWelcome && currentRoute == ROUTE_INBOX
+    )
 
-    // Mail state
+    // Mail data state
+    var accounts by remember { mutableStateOf(SampleMailData.initialAccounts) }
+    var smartMailboxes by remember { mutableStateOf(SampleMailData.initialSmartMailboxes) }
+    var vips by remember { mutableStateOf(SampleMailData.initialVips) }
     var messages by remember { mutableStateOf(SampleMailData.initialMessages) }
-    var activeCategory by remember { mutableStateOf(MailCategory.ALL) }
-    var unreadFilterOn by remember { mutableStateOf(false) }
+
+    var mailboxesEditMode by remember { mutableStateOf(false) }
+    var activeMailboxTitle by remember { mutableStateOf("Inbox") }
+    var activeMailboxFilter by remember { mutableStateOf("all_inboxes") }
+    var inboxViewMode by remember { mutableStateOf(InboxViewMode.CATEGORIES) }
+    var showContactPhotos by remember { mutableStateOf(true) }
+    var activeCategory by remember { mutableStateOf(MailCategory.PRIMARY) }
+    var filterConfig by remember { mutableStateOf(MailFilterConfig()) }
     var selectMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
     var isRefreshing by remember { mutableStateOf(false) }
+    var syncProgress by remember { mutableFloatStateOf(0f) }
 
-    // Native Floating Search state (EXACT Glasmio Demo transition!)
+    // Minimized Draft & Undo Send Live Countdown state
+    var minimizedDraft by remember { mutableStateOf<DraftSnapshot?>(null) }
+    var composeVisible by remember { mutableStateOf(false) }
+    var composeInitialDraft by remember { mutableStateOf<DraftSnapshot?>(null) }
+    var pendingSendDraft by remember { mutableStateOf<DraftSnapshot?>(null) }
+    var pendingSentMailId by remember { mutableStateOf<String?>(null) }
+    var undoSendSeconds by remember { mutableIntStateOf(0) }
+    var undoSendJob by remember { mutableStateOf<Job?>(null) }
+    var otpLiveJob by remember { mutableStateOf<Job?>(null) }
+    var transferLiveJob by remember { mutableStateOf<Job?>(null) }
+
+    // Search state (GlasmioFloatingSearch + Scope Bar + Removable Tokens!)
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf(TextFieldValue("")) }
-    var searchScope by remember { mutableStateOf(SearchScope.ALL) }
+    var searchScope by remember { mutableStateOf(SearchMailboxScope.ALL_MAILBOXES) }
+    var searchTokens by remember { mutableStateOf(setOf<SearchFilterToken>()) }
     var searchSourceBounds by remember { mutableStateOf<Rect?>(null) }
     val searchTransition = rememberGlasmioSearchTransition(searchOpen)
 
-    // Scroll-linked Navigation Bar Compaction (EXACT Glasmio Demo behavior!)
-    val currentScrollState = pageScrollMap[currentKey]
-    val navigationScrollState = rememberGlasmioNavigationScrollState(
-        scrollState = currentScrollState,
-        enabled = !alwaysExpandNavBar && !searchOpen && isRootRoute && !selectMode
-    )
-    LaunchedEffect(alwaysExpandNavBar, isRootRoute, selectMode) {
-        if (alwaysExpandNavBar || !isRootRoute || selectMode) {
-            navigationScrollState.expand()
-        }
-    }
-    val compactProgress = navigationScrollState.compactProgress
-
-    // Menus, Sheets, Alerts & Toasts
+    // Menus & Sheets state
     val inboxMenuAnchor = rememberGlasmioMenuAnchorState()
     var inboxMenuOpen by remember { mutableStateOf(false) }
-    var showCompose by remember { mutableStateOf(false) }
-    var composeReplyTo by remember { mutableStateOf("") }
-    var composeReplySubj by remember { mutableStateOf("") }
+    var showFiltersSheet by remember { mutableStateOf(false) }
+    var showAboutCategories by remember { mutableStateOf(false) }
+    var showVipList by remember { mutableStateOf(false) }
+    var showNewMailbox by remember { mutableStateOf(false) }
+    var showAddAccount by remember { mutableStateOf(false) }
+    var remindTarget by remember { mutableStateOf<MailItem?>(null) }
+    var categorizeTarget by remember { mutableStateOf<MailItem?>(null) }
+    var replyActionTarget by remember { mutableStateOf<MailItem?>(null) }
     var confirmTrashId by remember { mutableStateOf<String?>(null) }
-    val toastHost = rememberGlasmioToastHostState()
 
-    val unreadInboxCount = remember(messages) { messages.count { it.folderName == "Inbox" && it.isUnread } }
-    val flaggedCount = remember(messages) { messages.count { it.isFlagged } }
+    val toastHost = rememberLiquidGlassToastHostState()
 
-    val searchMatches = remember(messages, searchQuery.text, searchScope) {
+    val filteredMailboxMessages = remember(messages, activeMailboxFilter) {
+        when {
+            activeMailboxFilter == "all_inboxes" -> messages.filter { it.folderName == "Inbox" }
+            activeMailboxFilter == "vip" -> messages.filter { it.isVip }
+            activeMailboxFilter == "unread" -> messages.filter { it.isUnread }
+            activeMailboxFilter == "flagged" -> messages.filter { it.isFlagged }
+            activeMailboxFilter == "remind_me" -> messages.filter { !it.reminderLabel.isNullOrBlank() }
+            activeMailboxFilter == "attachments" -> messages.filter { it.hasAttachments }
+            activeMailboxFilter == "today" -> messages.filter { it.isToday }
+            activeMailboxFilter == "send_later" -> messages.filter { it.timestampLabel == "Scheduled" }
+            activeMailboxFilter.startsWith("folder:") -> {
+                val parts = activeMailboxFilter.split(":")
+                val accId = parts.getOrNull(1).orEmpty()
+                val folder = parts.getOrNull(2).orEmpty()
+                messages.filter { it.accountId == accId && it.folderName.equals(folder, ignoreCase = true) }
+            }
+            else -> messages
+        }
+    }
+
+    val searchMatches = remember(messages, filteredMailboxMessages, searchQuery.text, searchScope, searchTokens) {
+        val base = if (searchScope == SearchMailboxScope.ALL_MAILBOXES) messages else filteredMailboxMessages
         val q = searchQuery.text.trim().lowercase()
-        if (q.isEmpty()) emptyList()
-        else messages.filter { m ->
-            when (searchScope) {
-                SearchScope.FROM -> m.senderName.lowercase().contains(q) || m.senderEmail.lowercase().contains(q)
-                SearchScope.SUBJECT -> m.subject.lowercase().contains(q)
-                SearchScope.BODY -> m.body.lowercase().contains(q) || m.snippet.lowercase().contains(q)
-                SearchScope.ALL -> m.senderName.lowercase().contains(q) ||
-                    m.senderEmail.lowercase().contains(q) ||
-                    m.subject.lowercase().contains(q) ||
-                    m.body.lowercase().contains(q)
+        base.filter { m ->
+            val textOk = q.isEmpty() ||
+                m.senderName.lowercase().contains(q) ||
+                m.senderEmail.lowercase().contains(q) ||
+                m.subject.lowercase().contains(q) ||
+                m.body.lowercase().contains(q)
+            val tokOk = searchTokens.all { tok ->
+                when (tok) {
+                    SearchFilterToken.UNREAD -> m.isUnread
+                    SearchFilterToken.FLAGGED -> m.isFlagged
+                    SearchFilterToken.ATTACHMENTS -> m.hasAttachments
+                    SearchFilterToken.VIP -> m.isVip
+                    SearchFilterToken.TODAY -> m.isToday
+                }
+            }
+            textOk && tokOk
+        }
+    }
+
+    val pushRoute: (String) -> Unit = { route ->
+        if (backStack.lastOrNull() != route) backStack.add(route)
+    }
+    val popRoute: () -> Unit = {
+        if (backStack.size > 1) backStack.removeLastOrNull()
+    }
+
+    fun copyTextToClipboard(label: String, value: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText(label, value))
+    }
+
+    // Android 16 Live Update launchers!
+    val startOtpLiveUpdate: (sender: String, otpCode: String) -> Unit = { sender, otpCode ->
+        runWithNotifPermission {
+            otpLiveJob?.cancel()
+            otpLiveJob = scope.launch {
+                val total = 120
+                for (rem in total downTo 1) {
+                    if (!isActive) break
+                    MailLiveUpdateManager.showOtpLiveUpdate(context, sender, otpCode, rem, total)
+                    delay(1000L)
+                }
+                MailLiveUpdateManager.cancel(context, MailLiveUpdateManager.NOTIF_ID_OTP)
+            }
+            toastHost.show(
+                title = "OTP Live Update Active",
+                body = "Code $otpCode pinned with Copy button",
+                actionLabel = "Copy",
+                onAction = {
+                    copyTextToClipboard("OTP", otpCode)
+                    MailLiveUpdateManager.cancel(context, MailLiveUpdateManager.NOTIF_ID_OTP)
+                    otpLiveJob?.cancel()
+                },
+                icon = { SfIcon("key.fill", null, tint = Color(0xFF0A84FF)) }
+            )
+        }
+    }
+
+    val startDownloadLiveUpdate: (String) -> Unit = { fileName ->
+        runWithNotifPermission {
+            transferLiveJob?.cancel()
+            transferLiveJob = scope.launch {
+                for (pct in 0..100 step 10) {
+                    if (!isActive) break
+                    MailLiveUpdateManager.showTransferLiveUpdate(context, fileName, pct, isUpload = false)
+                    delay(350L)
+                }
+                MailLiveUpdateManager.cancel(context, MailLiveUpdateManager.NOTIF_ID_TRANSFER)
+                toastHost.show(
+                    title = "Download Complete",
+                    body = fileName,
+                    icon = { SfIcon("checkmark.circle.fill", null, tint = Color(0xFF34C759)) }
+                )
             }
         }
     }
 
-    // Navigation helpers
-    val selectTab: (String) -> Unit = { tab ->
-        if (tab == TAB_SEARCH) {
-            searchOpen = true
-        } else if (tab == selectedTab) {
-            val st = tabStacks.getValue(tab)
-            if (st.size > 1) st.subList(1, st.size).clear()
-            navigationScrollState.expand()
-        } else {
-            selectMode = false
-            selectedIds = emptySet()
-            selectedTab = tab
+    val performUndoSend: () -> Unit = {
+        undoSendJob?.cancel()
+        undoSendSeconds = 0
+        MailLiveUpdateManager.cancel(context, MailLiveUpdateManager.NOTIF_ID_UNDO_SEND)
+        pendingSentMailId?.let { id -> messages = messages.filterNot { it.id == id } }
+        pendingSentMailId = null
+        pendingSendDraft?.let { draft ->
+            composeInitialDraft = draft
+            composeVisible = true
         }
+        pendingSendDraft = null
+        toastHost.show(
+            title = "Send Undone",
+            body = "Draft reopened for editing",
+            icon = { SfIcon("arrowshape.turn.up.left", null, tint = Color(0xFF0A84FF)) }
+        )
     }
-    val pushRoute: (String) -> Unit = { route ->
-        val k = entryKey(route, selectedTab)
-        if (activeStack.lastOrNull() != k) {
-            activeStack.add(k)
+
+    // Connect BroadcastReceiver callbacks back into live Compose state!
+    DisposableEffect(Unit) {
+        MailLiveUpdateManager.onOtpCopied = { code ->
+            otpLiveJob?.cancel()
+            toastHost.show(
+                title = "OTP Copied",
+                body = code,
+                icon = { SfIcon("checkmark.circle.fill", null, tint = Color(0xFF34C759)) }
+            )
         }
-    }
-    val popRoute: () -> Unit = {
-        if (activeStack.size > 1) {
-            activeStack.removeLastOrNull()
+        MailLiveUpdateManager.onUndoSendFromNotification = { performUndoSend() }
+        MailLiveUpdateManager.onCancelTransfer = { transferLiveJob?.cancel() }
+        onDispose {
+            MailLiveUpdateManager.onOtpCopied = null
+            MailLiveUpdateManager.onUndoSendFromNotification = null
+            MailLiveUpdateManager.onCancelTransfer = null
         }
     }
 
-    // Mail actions
+    // Core Mail Mutations (with Refractive Liquid Glass Undo Toasts!)
     val toggleRead: (String) -> Unit = { id ->
         messages = messages.map { if (it.id == id) it.copy(isUnread = !it.isUnread) else it }
-        toastHost.show(
-            title = "Updated Read Status",
-            icon = { SfIcon("envelope.open", null, tint = GlasmioTheme.colors.accent) }
-        )
     }
     val toggleFlag: (String) -> Unit = { id ->
         messages = messages.map { if (it.id == id) it.copy(isFlagged = !it.isFlagged) else it }
@@ -412,20 +490,49 @@ private fun MyMailPureGlasmioApp(onWindowConfig: (isDark: Boolean, hdrEnabled: B
             icon = { SfIcon("flag.fill", null, tint = Color(0xFFFF9500)) }
         )
     }
+    val archiveMessage: (String) -> Unit = { id ->
+        val old = messages.firstOrNull { it.id == id }
+        if (old != null) {
+            messages = messages.map { if (it.id == id) it.copy(folderName = "Archive") else it }
+            if (currentRoute == "$ROUTE_READER_PREFIX$id") popRoute()
+            toastHost.show(
+                title = "Archived",
+                body = old.subject,
+                actionLabel = "Undo",
+                onAction = { messages = messages.map { if (it.id == id) old else it } },
+                icon = { SfIcon("archivebox.fill", null, tint = Color(0xFF5856D6)) }
+            )
+        }
+    }
     val trashMessage: (String) -> Unit = { id ->
-        messages = messages.filterNot { it.id == id }
-        if (currentRoute == "$ROUTE_READER_PREFIX$id") popRoute()
-        toastHost.show(
-            title = "Moved to Trash",
-            icon = { SfIcon("trash.fill", null, tint = GlasmioTheme.colors.destructive) }
-        )
+        val removed = messages.firstOrNull { it.id == id }
+        if (removed != null) {
+            val prevIdx = messages.indexOfFirst { it.id == id }.coerceAtLeast(0)
+            messages = messages.filterNot { it.id == id }
+            if (currentRoute == "$ROUTE_READER_PREFIX$id") popRoute()
+            toastHost.show(
+                title = "Moved to Trash",
+                body = removed.subject,
+                actionLabel = "Undo",
+                onAction = {
+                    val list = messages.toMutableList()
+                    list.add(prevIdx.coerceAtMost(list.size), removed)
+                    messages = list
+                },
+                icon = { SfIcon("trash.fill", null, tint = Color(0xFFFF3B30)) }
+            )
+        }
     }
     val triggerSync: () -> Unit = {
         if (!isRefreshing) {
             scope.launch {
                 isRefreshing = true
-                delay(850L)
+                for (step in 1..5) {
+                    syncProgress = step / 5f
+                    delay(170L)
+                }
                 isRefreshing = false
+                syncProgress = 0f
             }
         }
     }
@@ -433,25 +540,30 @@ private fun MyMailPureGlasmioApp(onWindowConfig: (isDark: Boolean, hdrEnabled: B
         messages = messages.map { if (it.id == msg.id) it.copy(isUnread = false) else it }
         pushRoute("$ROUTE_READER_PREFIX${msg.id}")
     }
-    val openReply: (MailItem) -> Unit = { msg ->
-        composeReplyTo = msg.senderEmail
-        composeReplySubj = if (msg.subject.startsWith("Re:", ignoreCase = true)) msg.subject else "Re: ${msg.subject}"
-        showCompose = true
+    val openReplyCompose: (MailItem, prefix: String) -> Unit = { msg, prefix ->
+        val subj = if (msg.subject.startsWith(prefix, ignoreCase = true)) msg.subject else "$prefix ${msg.subject}"
+        composeInitialDraft = DraftSnapshot(
+            id = "reply_${System.currentTimeMillis()}",
+            fromAccountId = msg.accountId,
+            to = if (prefix == "Fwd:") "" else msg.senderEmail,
+            subject = subj,
+            body = "\n\nOn ${msg.timestampLabel}, ${msg.senderName} wrote:\n${msg.body}"
+        )
+        composeVisible = true
     }
 
     val launchWelcomeReveal: (Offset) -> Unit = { origin ->
         if (!revealingWelcome) {
             welcomeRevealOriginPx = origin
             scope.launch {
-                selectedTab = TAB_INBOX
-                val st = tabStacks.getValue(TAB_INBOX)
-                if (st.size > 1) st.subList(1, st.size).clear()
+                if (backStack.lastOrNull() != ROUTE_INBOX) {
+                    backStack.clear()
+                    backStack.add(ROUTE_MAILBOXES)
+                    backStack.add(ROUTE_INBOX)
+                }
                 revealingWelcome = true
                 welcomeRevealAnim.snapTo(0f)
-                welcomeRevealAnim.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(durationMillis = 1280, easing = LinearEasing)
-                )
+                welcomeRevealAnim.animateTo(1f, tween(durationMillis = 1280, easing = LinearEasing))
                 showWelcome = false
                 revealingWelcome = false
                 welcomeRevealAnim.snapTo(0f)
@@ -459,83 +571,23 @@ private fun MyMailPureGlasmioApp(onWindowConfig: (isDark: Boolean, hdrEnabled: B
         }
     }
 
-    // Official Glasmio 0.1.8 Acyclic Backdrop & Adaptive Navigation Setup (verbatim sample pattern!)
+    // Official Glasmio 0.1.8 Acyclic Backdrop Graph (ZERO cyclic crashes!)
     val navigationBackdrop = rememberLayerBackdrop()
     val bottomBackdrop = rememberSharedGlassBackdrop(navigationBackdrop, navigationBackdrop)
     val modalBackdrop = rememberDetachedSharedGlassBackdrop(bottomBackdrop) { true }
 
-    val adaptiveNavigation = rememberGlasmioAdaptiveNavigationState()
-    val navigationLayout = glasmioNavigationLayout()
-    val topTabs = navigationLayout == GlasmioNavigationLayout.TopTabs
-    val bottomBarStyle = glasmioNavigationBarStyle()
-    val bottomSafeInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Bottom))
-    val bottomBarInsets = if (bottomBarStyle == GlasmioNavigationBarStyle.Horizontal) {
-        bottomSafeInsets.only(WindowInsetsSides.Bottom)
-    } else bottomSafeInsets
-    val bottomBarMargin = glasmioNavigationBarBottomMargin(bottomBarInsets)
-    val bottomPadding by rememberUpdatedState(
-        if (topTabs) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        else bottomBarInsets.asPaddingValues().calculateBottomPadding() + bottomBarStyle.surfaceHeight + bottomBarMargin
-    )
-
-    val tabItems = remember(unreadInboxCount, flaggedCount) {
-        listOf(
-            GlasmioTabItem(
-                key = TAB_INBOX,
-                label = "Inbox",
-                symbol = SfSymbol.HouseFilled,
-                badge = unreadInboxCount.takeIf { it > 0 }?.let { GlasmioBarButtonItemBadge.badgeWithCount(it) }
-            ),
-            GlasmioTabItem(
-                key = TAB_MAILBOXES,
-                label = "Mailboxes",
-                symbol = SfSymbol.Layers,
-                badge = null
-            ),
-            GlasmioTabItem(
-                key = TAB_FLAGGED,
-                label = "Flagged",
-                symbol = SfSymbol.StarFilled,
-                badge = flaggedCount.takeIf { it > 0 }?.let { GlasmioBarButtonItemBadge.badgeWithCount(it) }
-            ),
-            GlasmioTabItem(
-                key = TAB_SETTINGS,
-                label = "Settings",
-                symbol = SfSymbol.Gearshape,
-                badge = null
-            )
-        )
-    }
-
-    val tabIconOverrides: Map<String, GlasmioNavigationIcon> = remember {
-        mapOf(
-            TAB_INBOX to { mod, size, tint -> SfIcon("tray.full", null, modifier = mod, size = size, tint = tint) },
-            TAB_MAILBOXES to { mod, size, tint -> SfIcon("tray.2", null, modifier = mod, size = size, tint = tint) },
-            TAB_FLAGGED to { mod, size, tint -> SfIcon("flag.fill", null, modifier = mod, size = size, tint = tint) },
-            TAB_SETTINGS to { mod, size, tint -> SfIcon("gearshape", null, modifier = mod, size = size, tint = tint) },
-            TAB_SEARCH to { mod, size, tint -> SfIcon("magnifyingglass", null, modifier = mod, size = size, tint = tint) }
-        )
-    }
-
     val routeTitle: (String) -> String = { key ->
-        val r = key.routeOf()
         when {
-            r == TAB_INBOX -> "All Inboxes"
-            r == TAB_MAILBOXES -> "Mailboxes"
-            r == TAB_FLAGGED -> "Flagged"
-            r == TAB_SETTINGS -> "Settings"
-            r == ROUTE_GLASS_STUDIO -> "Adaptive Glass"
-            r.startsWith(ROUTE_FOLDER_PREFIX) -> r.removePrefix(ROUTE_FOLDER_PREFIX).substringBefore('|')
-            r.startsWith(ROUTE_READER_PREFIX) -> {
-                val id = r.removePrefix(ROUTE_READER_PREFIX)
-                messages.firstOrNull { it.id == id }?.senderName ?: "Message"
+            key == ROUTE_MAILBOXES -> "Mailboxes"
+            key == ROUTE_INBOX -> activeMailboxTitle
+            key == ROUTE_SETTINGS -> "Settings"
+            key == ROUTE_GLASS_STUDIO -> "Adaptive Glass"
+            key.startsWith(ROUTE_READER_PREFIX) -> {
+                val id = key.removePrefix(ROUTE_READER_PREFIX)
+                messages.firstOrNull { it.id == id }?.subject ?: "Message"
             }
             else -> "Mail"
         }
-    }
-
-    val retainedTopLevelKeys = remember(tabStacks) {
-        ROOT_TABS.map { tabStacks.getValue(it).first() }.toSet()
     }
 
     GlasmioIconProvider(symbolTypeface = sfSymbolTypeface) {
@@ -543,14 +595,11 @@ private fun MyMailPureGlasmioApp(onWindowConfig: (isDark: Boolean, hdrEnabled: B
             isDark = isDark,
             colorScheme = colorScheme,
             typography = typography,
-            appearance = appearance
+            appearance = appearance,
+            dynamicTypeSize = dynamicTypeSize
         ) {
             val colors = GlasmioTheme.colors
-            val topBarEffect = if (progressiveTopBarBlur) {
-                GlasmioTopBarEffect.ProgressiveBlur
-            } else {
-                GlasmioTopBarEffect.UIKit
-            }
+            val topBarEffect = if (progressiveTopBarBlur) GlasmioTopBarEffect.ProgressiveBlur else GlasmioTopBarEffect.UIKit
 
             CompositionLocalProvider(
                 LocalGlasmioTopBarEffect provides topBarEffect,
@@ -559,546 +608,360 @@ private fun MyMailPureGlasmioApp(onWindowConfig: (isDark: Boolean, hdrEnabled: B
             ) {
                 Box(Modifier.fillMaxSize()) {
                     GlasmioTextSelectionHost(backdrop = navigationBackdrop) {
-                        GlasmioAdaptiveNavigationScaffold(
-                            state = adaptiveNavigation,
-                            contentBackdrop = navigationBackdrop,
-                            layout = navigationLayout,
-                            sidebar = {
-                                MailSidebar(
-                                    selectedTab = selectedTab,
-                                    unreadCount = unreadInboxCount,
-                                    flaggedCount = flaggedCount,
-                                    onSelectTab = { tab ->
-                                        selectTab(tab)
-                                        adaptiveNavigation.sidebarExpanded = false
-                                    },
-                                    onOpenSearch = {
-                                        adaptiveNavigation.sidebarExpanded = false
-                                        searchOpen = true
-                                    },
-                                    onHideSidebar = { adaptiveNavigation.sidebarExpanded = false }
-                                )
-                            }
-                        ) {
-                            GlasmioFloatingSearch(
-                                active = searchOpen,
-                                query = searchQuery,
-                                onQueryChange = { searchQuery = it },
-                                onSearch = {},
-                                onDismiss = {
-                                    searchOpen = false
-                                    searchQuery = TextFieldValue("")
-                                },
-                                placeholder = "Search Mail",
-                                cancelLabel = "Cancel",
-                                backdrop = navigationBackdrop,
-                                handleBack = true,
-                                transition = searchTransition,
-                                sourceBoundsInWindow = searchSourceBounds,
-                                glassFusion = true,
-                                results = { resPadding ->
-                                    LazyColumn(
-                                        flingBehavior = rememberGlasmioFlingBehavior(),
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentPadding = PaddingValues(
-                                            start = IosPageHorizontalPadding,
-                                            end = IosPageHorizontalPadding,
-                                            top = resPadding.calculateTopPadding() + 12.dp,
-                                            bottom = resPadding.calculateBottomPadding() + 16.dp
-                                        ),
-                                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                                    ) {
-                                        item(key = "search_scopes") {
-                                            GlasmioSegmentedControl(
-                                                items = SearchScope.entries.map { it to it.label },
+                        GlasmioFloatingSearch(
+                            active = searchOpen,
+                            query = searchQuery,
+                            onQueryChange = { searchQuery = it },
+                            onSearch = {},
+                            onDismiss = {
+                                searchOpen = false
+                                searchQuery = TextFieldValue("")
+                                searchTokens = emptySet()
+                            },
+                            placeholder = "Search",
+                            cancelLabel = "Cancel",
+                            backdrop = navigationBackdrop,
+                            handleBack = true,
+                            transition = searchTransition,
+                            sourceBoundsInWindow = searchSourceBounds,
+                            glassFusion = true,
+                            results = { resPadding ->
+                                LazyColumn(
+                                    flingBehavior = rememberGlasmioFlingBehavior(),
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(
+                                        top = resPadding.calculateTopPadding() + 8.dp,
+                                        bottom = resPadding.calculateBottomPadding() + 20.dp
+                                    )
+                                ) {
+                                    // Authentic Apple Mail Scope Bar (`4325.jpg`: All Mailboxes | Current Mailbox)
+                                    item(key = "search_scope_bar") {
+                                        Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                                            GlasmioSearchScopeBar(
+                                                items = SearchMailboxScope.entries.map { it to it.label },
                                                 selected = searchScope,
                                                 onSelected = { searchScope = it },
                                                 modifier = Modifier.fillMaxWidth()
                                             )
                                         }
-                                        if (searchMatches.isEmpty()) {
-                                            item(key = "search_empty") {
-                                                GlasmioContentUnavailableView(
-                                                    GlasmioContentUnavailableConfiguration.search(
-                                                        text = "No Results",
-                                                        secondaryText = "Try searching by sender, subject, or keyword."
+                                    }
+
+                                    // Native GlasmioSearchToken removable filter pills + quick token adders!
+                                    item(key = "search_tokens_row") {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState())
+                                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            SearchFilterToken.entries.forEach { tok ->
+                                                if (tok in searchTokens) {
+                                                    GlasmioSearchToken(
+                                                        label = tok.label,
+                                                        onRemove = { searchTokens = searchTokens - tok }
                                                     )
-                                                )
-                                            }
-                                        } else {
-                                            item(key = "search_group") {
-                                                GlasmioGroupedList {
-                                                    searchMatches.forEachIndexed { idx, msg ->
-                                                        GlasmioMailRow(
-                                                            item = msg,
-                                                            selectMode = false,
-                                                            selected = false,
-                                                            showTopSeparator = idx > 0,
-                                                            onClick = {
-                                                                searchOpen = false
-                                                                searchQuery = TextFieldValue("")
-                                                                openReader(msg)
-                                                            }
-                                                        )
+                                                } else {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .clip(CircleShape)
+                                                            .background(colors.systemGray5)
+                                                            .clickable { searchTokens = searchTokens + tok }
+                                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                    ) {
+                                                        SfIcon(tok.sfSymbol, null, size = 12.dp, tint = colors.secondaryContent)
+                                                        Text(tok.label, style = IosTypography.footnote, color = colors.secondaryContent)
                                                     }
                                                 }
                                             }
                                         }
                                     }
-                                }
-                            ) {
-                                GlasmioNavigationBackMenu(
-                                    backStack = activeStack,
-                                    pageTitle = routeTitle,
-                                    onBackStackChange = { retained ->
-                                        if (retained.size < activeStack.size) {
-                                            activeStack.subList(retained.size, activeStack.size).clear()
+
+                                    if (searchMatches.isEmpty()) {
+                                        item(key = "search_empty") {
+                                            GlasmioContentUnavailableView(
+                                                GlasmioContentUnavailableConfiguration.search(
+                                                    text = "No Results",
+                                                    secondaryText = "Try searching by sender, subject, OTP, or keyword."
+                                                )
+                                            )
                                         }
-                                    },
-                                    backdrop = navigationBackdrop,
-                                    pageIcon = { key ->
-                                        when (key.routeOf()) {
-                                            TAB_INBOX -> "tray.full"
-                                            TAB_MAILBOXES -> "tray.2"
-                                            TAB_FLAGGED -> "flag.fill"
-                                            TAB_SETTINGS -> "gearshape"
-                                            else -> "envelope"
+                                    } else {
+                                        val topHits = searchMatches.take(2)
+                                        val moreResults = searchMatches.drop(2)
+
+                                        item(key = "top_hits_hdr") {
+                                            Text(
+                                                text = "Top Hits",
+                                                style = IosTypography.footnote,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = colors.secondaryContent,
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                                            )
                                         }
-                                    }
-                                ) { backAction ->
-                                    Box(Modifier.fillMaxSize()) {
-                                        GlasmioNavigationScaffold(
-                                            contentBackdrop = navigationBackdrop,
-                                            motion = headerMotion,
-                                            header = { entryKey ->
-                                                val key = entryKey as String
-                                                val r = key.routeOf()
-                                                val isTopLevel = r in ROOT_TABS
-                                                val scrollState = remember(key) {
-                                                    GlasmioHeaderScrollState(
-                                                        collapseProgress = {
-                                                            collapseMap[key] ?: if (r.startsWith(ROUTE_READER_PREFIX) || r == ROUTE_GLASS_STUDIO) 1f else 0f
-                                                        }
-                                                    )
-                                                }
-                                                val leadingGroups = if (isTopLevel) emptyList() else listOf(
-                                                    GlasmioHeaderGroup("nav", listOf(backAction(key)))
-                                                )
-                                                val trailingGroups = when {
-                                                    r == TAB_INBOX || r == TAB_FLAGGED || r.startsWith(ROUTE_FOLDER_PREFIX) -> listOf(
-                                                        GlasmioHeaderGroup(
-                                                            key = "mail_actions",
-                                                            actions = listOf(
-                                                                GlasmioHeaderAction(
-                                                                    key = "mail.compose",
-                                                                    visualKey = "square.and.pencil",
-                                                                    contentDescription = "Compose",
-                                                                    onClick = {
-                                                                        composeReplyTo = ""
-                                                                        composeReplySubj = ""
-                                                                        showCompose = true
-                                                                    }
-                                                                ) { SfIcon("square.and.pencil", null) },
-                                                                GlasmioHeaderAction(
-                                                                    key = "mail.select",
-                                                                    visualKey = if (selectMode) "checkmark" else "checklist",
-                                                                    contentDescription = if (selectMode) "Done" else "Select",
-                                                                    onClick = {
-                                                                        selectMode = !selectMode
-                                                                        selectedIds = emptySet()
-                                                                    }
-                                                                ) {
-                                                                    SfIcon(
-                                                                        systemName = if (selectMode) "checkmark" else "checklist",
-                                                                        contentDescription = null,
-                                                                        tint = if (selectMode) colors.accent else colors.content
-                                                                    )
-                                                                },
-                                                                GlasmioHeaderAction(
-                                                                    key = "mail.more",
-                                                                    visualKey = "ellipsis",
-                                                                    contentDescription = "More options",
-                                                                    onClick = { inboxMenuOpen = true },
-                                                                    menuAnchor = inboxMenuAnchor
-                                                                ) { SfIcon("ellipsis", null) }
-                                                            )
-                                                        )
-                                                    )
-                                                    r == TAB_MAILBOXES -> listOf(
-                                                        GlasmioHeaderGroup(
-                                                            key = "mbx_actions",
-                                                            actions = listOf(
-                                                                GlasmioHeaderAction(
-                                                                    key = "mbx.compose",
-                                                                    visualKey = "square.and.pencil",
-                                                                    contentDescription = "Compose",
-                                                                    onClick = {
-                                                                        composeReplyTo = ""
-                                                                        composeReplySubj = ""
-                                                                        showCompose = true
-                                                                    }
-                                                                ) { SfIcon("square.and.pencil", null) }
-                                                            )
-                                                        )
-                                                    )
-                                                    r == TAB_SETTINGS -> listOf(
-                                                        GlasmioHeaderGroup(
-                                                            key = "settings_actions",
-                                                            actions = listOf(
-                                                                GlasmioHeaderAction(
-                                                                    key = "appearance.toggle",
-                                                                    visualKey = if (isDark) "sun.max" else "moon",
-                                                                    contentDescription = if (isDark) "Light Mode" else "Dark Mode",
-                                                                    onClick = {
-                                                                        themeMode = if (isDark) ThemeMode.LIGHT else ThemeMode.DARK
-                                                                    }
-                                                                ) { SfIcon(if (isDark) "sun.max" else "moon", null) }
-                                                            )
-                                                        )
-                                                    )
-                                                    r.startsWith(ROUTE_READER_PREFIX) -> {
-                                                        val msgId = r.removePrefix(ROUTE_READER_PREFIX)
-                                                        val msg = messages.firstOrNull { it.id == msgId }
-                                                        val flagged = msg?.isFlagged == true
-                                                        listOf(
-                                                            GlasmioHeaderGroup(
-                                                                key = "reader_actions",
-                                                                actions = listOf(
-                                                                    GlasmioHeaderAction(
-                                                                        key = "reader.flag",
-                                                                        visualKey = if (flagged) "flag.fill" else "flag",
-                                                                        contentDescription = if (flagged) "Unflag" else "Flag",
-                                                                        onClick = { if (msg != null) toggleFlag(msg.id) }
-                                                                    ) {
-                                                                        SfIcon(
-                                                                            systemName = if (flagged) "flag.fill" else "flag",
-                                                                            contentDescription = null,
-                                                                            tint = if (flagged) Color(0xFFFF9500) else colors.content
-                                                                        )
-                                                                    }
-                                                                )
-                                                            )
-                                                        )
-                                                    }
-                                                    else -> emptyList()
-                                                }
-                                                GlasmioHeaderSpec(
-                                                    title = routeTitle(key),
-                                                    leading = leadingGroups,
-                                                    trailing = trailingGroups,
-                                                    scrollState = scrollState
-                                                )
-                                            },
-                                            topBarPreferredWidth = if (topTabs) {
-                                                minOf(560.dp, GlasmioTabBarDefaults.preferredWidth(tabItems, showsSidebar = true))
-                                            } else null,
-                                            topBar = if (topTabs) ({ availableWidth ->
-                                                GlasmioTabBar(
-                                                    items = tabItems,
-                                                    selectedKey = selectedTab,
-                                                    onSelected = selectTab,
-                                                    onSearchClick = { selectTab(TAB_SEARCH) },
-                                                    searchKey = TAB_SEARCH,
-                                                    onSidebarToggle = adaptiveNavigation::toggleSidebar,
-                                                    sidebarToggleLabel = if (adaptiveNavigation.sidebarExpanded) "Hide Sidebar" else "Show Sidebar",
-                                                    onSearchBoundsChanged = { searchSourceBounds = it },
-                                                    modifier = Modifier
-                                                        .widthIn(max = minOf(560.dp, availableWidth))
-                                                        .onGloballyPositioned { adaptiveNavigation.tabBarBounds.value = it.boundsInWindow() }
-                                                )
-                                            }) else null
-                                        ) { headerPadding ->
-                                            val entryProvider: (String) -> NavEntry<String> = { entryKey ->
-                                                NavEntry(key = entryKey, contentKey = entryKey) {
-                                                    val r = entryKey.routeOf()
-                                                    GlasmioBackdropHost(
-                                                        sampledColor = colors.groupedBackground,
-                                                        modifier = Modifier.fillMaxSize(),
-                                                        overlayContent = {
-                                                            CompositionLocalProvider(LocalBlurBackdrop provides modalBackdrop) {
-                                                                Box(
-                                                                    Modifier
-                                                                        .fillMaxSize()
-                                                                        .then(
-                                                                            if (currentKey == entryKey) {
-                                                                                Modifier.nestedScroll(navigationScrollState.nestedScrollConnection)
-                                                                            } else Modifier
-                                                                        )
-                                                                ) {
-                                                                    when {
-                                                                        r == TAB_INBOX -> {
-                                                                            InboxScreen(
-                                                                                title = "All Inboxes",
-                                                                                messages = messages.filter { it.folderName == "Inbox" },
-                                                                                showCategories = true,
-                                                                                activeCategory = activeCategory,
-                                                                                onSelectCategory = { activeCategory = it },
-                                                                                unreadFilterOn = unreadFilterOn,
-                                                                                selectMode = selectMode,
-                                                                                selectedIds = selectedIds,
-                                                                                onToggleSelectId = { id ->
-                                                                                    selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
-                                                                                },
-                                                                                isRefreshing = isRefreshing,
-                                                                                onRefresh = triggerSync,
-                                                                                headerPadding = headerPadding,
-                                                                                bottomPadding = bottomPadding,
-                                                                                onBindPageScroll = { pageScrollMap[entryKey] = it },
-                                                                                onCollapseChanged = { collapseMap[entryKey] = it },
-                                                                                onOpenMessage = openReader,
-                                                                                onReplyMessage = openReply,
-                                                                                onToggleRead = toggleRead,
-                                                                                onToggleFlag = toggleFlag,
-                                                                                onTrash = trashMessage
-                                                                            )
-                                                                        }
-
-                                                                        r == TAB_MAILBOXES -> {
-                                                                            MailboxesScreen(
-                                                                                accounts = SampleMailData.accounts,
-                                                                                messages = messages,
-                                                                                headerPadding = headerPadding,
-                                                                                bottomPadding = bottomPadding,
-                                                                                onBindPageScroll = { pageScrollMap[entryKey] = it },
-                                                                                onCollapseChanged = { collapseMap[entryKey] = it },
-                                                                                onSelectMailbox = { title, filterKey ->
-                                                                                    pushRoute("$ROUTE_FOLDER_PREFIX$title|$filterKey")
-                                                                                }
-                                                                            )
-                                                                        }
-
-                                                                        r == TAB_FLAGGED -> {
-                                                                            InboxScreen(
-                                                                                title = "Flagged",
-                                                                                messages = messages.filter { it.isFlagged },
-                                                                                showCategories = false,
-                                                                                activeCategory = MailCategory.ALL,
-                                                                                onSelectCategory = {},
-                                                                                unreadFilterOn = unreadFilterOn,
-                                                                                selectMode = selectMode,
-                                                                                selectedIds = selectedIds,
-                                                                                onToggleSelectId = { id ->
-                                                                                    selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
-                                                                                },
-                                                                                isRefreshing = isRefreshing,
-                                                                                onRefresh = triggerSync,
-                                                                                headerPadding = headerPadding,
-                                                                                bottomPadding = bottomPadding,
-                                                                                onBindPageScroll = { pageScrollMap[entryKey] = it },
-                                                                                onCollapseChanged = { collapseMap[entryKey] = it },
-                                                                                onOpenMessage = openReader,
-                                                                                onReplyMessage = openReply,
-                                                                                onToggleRead = toggleRead,
-                                                                                onToggleFlag = toggleFlag,
-                                                                                onTrash = trashMessage
-                                                                            )
-                                                                        }
-
-                                                                        r == TAB_SETTINGS -> {
-                                                                            SettingsScreen(
-                                                                                themeMode = themeMode,
-                                                                                onThemeModeChange = { themeMode = it },
-                                                                                adaptiveGlass = adaptiveGlass,
-                                                                                onAdaptiveGlassChange = { adaptiveGlass = it },
-                                                                                glassDiffusion = glassDiffusion,
-                                                                                onGlassDiffusionChange = { glassDiffusion = it },
-                                                                                progressiveTopBarBlur = progressiveTopBarBlur,
-                                                                                onProgressiveTopBarBlurChange = { progressiveTopBarBlur = it },
-                                                                                detachSearchItem = detachSearchItem,
-                                                                                onDetachSearchItemChange = { detachSearchItem = it },
-                                                                                alwaysExpandNavBar = alwaysExpandNavBar,
-                                                                                onAlwaysExpandNavBarChange = { alwaysExpandNavBar = it },
-                                                                                reduceTransparency = reduceTransparency,
-                                                                                onReduceTransparencyChange = { reduceTransparency = it },
-                                                                                hdrEffects = hdrEffects,
-                                                                                onHdrEffectsChange = { hdrEffects = it },
-                                                                                headerPadding = headerPadding,
-                                                                                bottomPadding = bottomPadding,
-                                                                                onBindPageScroll = { pageScrollMap[entryKey] = it },
-                                                                                onCollapseChanged = { collapseMap[entryKey] = it },
-                                                                                onOpenGlassStudio = { pushRoute(ROUTE_GLASS_STUDIO) },
-                                                                                onReplayWelcome = {
-                                                                                    revealingWelcome = false
-                                                                                    showWelcome = true
-                                                                                }
-                                                                            )
-                                                                        }
-
-                                                                        r == ROUTE_GLASS_STUDIO -> {
-                                                                            GlassMaterialStudioScreen(
-                                                                                headerPadding = headerPadding,
-                                                                                bottomPadding = bottomPadding,
-                                                                                onCollapseChanged = { collapseMap[entryKey] = it }
-                                                                            )
-                                                                        }
-
-                                                                        r.startsWith(ROUTE_FOLDER_PREFIX) -> {
-                                                                            val payload = r.removePrefix(ROUTE_FOLDER_PREFIX)
-                                                                            val fTitle = payload.substringBefore('|')
-                                                                            val fKey = payload.substringAfter('|', "all_inboxes")
-                                                                            val fMsgs = remember(messages, fKey) {
-                                                                                when {
-                                                                                    fKey == "all_inboxes" -> messages.filter { it.folderName == "Inbox" }
-                                                                                    fKey == "unread" -> messages.filter { it.isUnread }
-                                                                                    fKey == "flagged" -> messages.filter { it.isFlagged }
-                                                                                    fKey == "attachments" -> messages.filter { it.hasAttachments }
-                                                                                    fKey.startsWith("folder:") -> {
-                                                                                        val parts = fKey.split(":")
-                                                                                        val accId = parts.getOrNull(1).orEmpty()
-                                                                                        val folder = parts.getOrNull(2).orEmpty()
-                                                                                        messages.filter {
-                                                                                            it.accountId == accId && it.folderName.equals(folder, ignoreCase = true)
-                                                                                        }
-                                                                                    }
-                                                                                    else -> messages
-                                                                                }
-                                                                            }
-                                                                            InboxScreen(
-                                                                                title = fTitle,
-                                                                                messages = fMsgs,
-                                                                                showCategories = fKey == "all_inboxes",
-                                                                                activeCategory = activeCategory,
-                                                                                onSelectCategory = { activeCategory = it },
-                                                                                unreadFilterOn = unreadFilterOn,
-                                                                                selectMode = selectMode,
-                                                                                selectedIds = selectedIds,
-                                                                                onToggleSelectId = { id ->
-                                                                                    selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
-                                                                                },
-                                                                                isRefreshing = isRefreshing,
-                                                                                onRefresh = triggerSync,
-                                                                                headerPadding = headerPadding,
-                                                                                bottomPadding = bottomPadding,
-                                                                                onBindPageScroll = { pageScrollMap[entryKey] = it },
-                                                                                onCollapseChanged = { collapseMap[entryKey] = it },
-                                                                                onOpenMessage = openReader,
-                                                                                onReplyMessage = openReply,
-                                                                                onToggleRead = toggleRead,
-                                                                                onToggleFlag = toggleFlag,
-                                                                                onTrash = trashMessage
-                                                                            )
-                                                                        }
-
-                                                                        r.startsWith(ROUTE_READER_PREFIX) -> {
-                                                                            val id = r.removePrefix(ROUTE_READER_PREFIX)
-                                                                            val msg = messages.firstOrNull { it.id == id }
-                                                                            if (msg != null) {
-                                                                                ThreadReaderScreen(
-                                                                                    message = msg,
-                                                                                    headerPadding = headerPadding,
-                                                                                    bottomPadding = bottomPadding,
-                                                                                    onBindPageScroll = { pageScrollMap[entryKey] = it },
-                                                                                    onCollapseChanged = { collapseMap[entryKey] = it }
-                                                                                )
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                    GlasmioPageTitle(entryKey)
-                                                                }
-                                                            }
-                                                        }
-                                                    )
-                                                }
-                                            }
-
-                                            // Decorate each tab stack independently so scroll state survives tab switches!
-                                            val tabEntries = ROOT_TABS.associateWith { tab ->
-                                                key(tab) {
-                                                    rememberDecoratedNavEntries(
-                                                        backStack = tabStacks.getValue(tab),
-                                                        entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
-                                                        entryProvider = entryProvider
-                                                    )
-                                                }
-                                            }
-                                            val selectedEntries = tabEntries.getValue(selectedTab)
-                                            val activeEntries = if (selectedTab == TAB_INBOX) {
-                                                selectedEntries
-                                            } else {
-                                                listOf(tabEntries.getValue(TAB_INBOX).last()) + selectedEntries
-                                            }
-
-                                            GlasmioDecoratedNavDisplay(
-                                                motion = headerMotion,
-                                                entries = activeEntries,
-                                                modifier = Modifier.fillMaxSize(),
-                                                retainedTabKeys = retainedTopLevelKeys,
-                                                swipeBackEnabled = !showWelcome && !searchOpen && !showCompose,
-                                                onBack = popRoute,
-                                                transitionSpec = {
-                                                    val from = initialState.key as? String
-                                                    val to = targetState.key as? String
-                                                    if (from != null && to != null && from.tabOf() != to.tabOf()) rootTabTransition()
-                                                    else iosTransitionSpec<String>(layoutDirection, navigationDensity).invoke(this)
-                                                },
-                                                popTransitionSpec = {
-                                                    val from = initialState.key as? String
-                                                    val to = targetState.key as? String
-                                                    if (from != null && to != null && from.tabOf() != to.tabOf()) rootTabTransition()
-                                                    else iosPopTransitionSpec<String>(layoutDirection, navigationDensity).invoke(this)
-                                                },
-                                                predictivePopTransitionSpec = { swipeEdge ->
-                                                    val from = initialState.key as? String
-                                                    val to = targetState.key as? String
-                                                    if (from != null && to != null && from.tabOf() != to.tabOf()) rootTabTransition()
-                                                    else iosPredictivePopTransitionSpec<String>(layoutDirection, navigationDensity).invoke(this, swipeEdge)
+                                        items(topHits.size, key = { "th_${topHits[it].id}" }) { idx ->
+                                            val msg = topHits[idx]
+                                            AppleMailConversationRow(
+                                                item = msg,
+                                                showContactPhoto = showContactPhotos,
+                                                selectMode = false,
+                                                selected = false,
+                                                showTopSeparator = idx > 0,
+                                                onClick = {
+                                                    searchOpen = false
+                                                    searchQuery = TextFieldValue("")
+                                                    openReader(msg)
                                                 }
                                             )
                                         }
 
-                                        // Native Floating Bottom Chrome (GlasmioNavigationBarWithTrailingItem / Selection Bar / Reader Toolbar!)
-                                        val searchMorph = searchTransition.progressState.value.coerceIn(0f, 1f)
-                                        if (!topTabs && (!searchOpen || searchMorph < 0.99f)) {
-                                            GlasmioBackdropProvider(bottomBackdrop) {
-                                                when {
-                                                    currentRoute.startsWith(ROUTE_READER_PREFIX) -> {
-                                                        val msgId = currentRoute.removePrefix(ROUTE_READER_PREFIX)
-                                                        val msg = messages.firstOrNull { it.id == msgId }
-                                                        if (msg != null) {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .align(Alignment.BottomCenter)
-                                                                    .fillMaxWidth()
-                                                                    .navigationBarsPadding()
-                                                                    .padding(horizontal = 24.dp, vertical = 14.dp)
-                                                            ) {
-                                                                GlasmioBottomToolbar(backdrop = bottomBackdrop) {
-                                                                    GlasmioIconButton(
-                                                                        onClick = { confirmTrashId = msg.id },
-                                                                        backdrop = bottomBackdrop,
-                                                                        sampleBackdrop = false
-                                                                    ) { SfIcon("trash", "Trash", tint = colors.destructive) }
-                                                                    Spacer(Modifier.weight(1f))
-                                                                    GlasmioIconButton(
-                                                                        onClick = { toggleFlag(msg.id) },
-                                                                        backdrop = bottomBackdrop,
-                                                                        sampleBackdrop = false
-                                                                    ) {
-                                                                        SfIcon(
-                                                                            systemName = if (msg.isFlagged) "flag.fill" else "flag",
-                                                                            contentDescription = "Flag",
-                                                                            tint = if (msg.isFlagged) Color(0xFFFF9500) else colors.content
-                                                                        )
+                                        if (moreResults.isNotEmpty()) {
+                                            item(key = "more_res_hdr") {
+                                                Text(
+                                                    text = "More Results",
+                                                    style = IosTypography.footnote,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = colors.secondaryContent,
+                                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                                )
+                                            }
+                                            items(moreResults.size, key = { "mr_${moreResults[it].id}" }) { idx ->
+                                                val msg = moreResults[idx]
+                                                AppleMailConversationRow(
+                                                    item = msg,
+                                                    showContactPhoto = showContactPhotos,
+                                                    selectMode = false,
+                                                    selected = false,
+                                                    showTopSeparator = idx > 0,
+                                                    onClick = {
+                                                        searchOpen = false
+                                                        searchQuery = TextFieldValue("")
+                                                        openReader(msg)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        ) {
+                            GlasmioNavigationBackMenu(
+                                backStack = backStack,
+                                pageTitle = routeTitle,
+                                onBackStackChange = { retained ->
+                                    if (retained.size < backStack.size) {
+                                        backStack.subList(retained.size, backStack.size).clear()
+                                    }
+                                },
+                                backdrop = navigationBackdrop,
+                                pageIcon = { key ->
+                                    when {
+                                        key == ROUTE_MAILBOXES -> "tray.2"
+                                        key == ROUTE_INBOX -> "tray.full"
+                                        key == ROUTE_SETTINGS -> "gearshape"
+                                        else -> "envelope"
+                                    }
+                                }
+                            ) { backAction ->
+                                GlasmioNavigationScaffold(
+                                    contentBackdrop = navigationBackdrop,
+                                    motion = headerMotion,
+                                    header = { entryKey ->
+                                        val key = entryKey as String
+                                        val scrollState = remember(key) {
+                                            GlasmioHeaderScrollState(
+                                                collapseProgress = {
+                                                    collapseMap[key] ?: if (key.startsWith(ROUTE_READER_PREFIX) || key == ROUTE_GLASS_STUDIO) 1f else 0f
+                                                }
+                                            )
+                                        }
+                                        val leadingGroups = if (key == ROUTE_MAILBOXES) emptyList() else listOf(
+                                            GlasmioHeaderGroup("nav", listOf(backAction(key)))
+                                        )
+                                        val trailingGroups = when {
+                                            // Mailboxes Top-Right: Edit / Done (`4332.jpg` / `4334.jpg`!)
+                                            key == ROUTE_MAILBOXES -> listOf(
+                                                GlasmioHeaderGroup(
+                                                    key = "mbx_actions",
+                                                    actions = listOf(
+                                                        GlasmioHeaderAction(
+                                                            key = "mbx.edit",
+                                                            visualKey = if (mailboxesEditMode) "checkmark" else "gearshape",
+                                                            contentDescription = if (mailboxesEditMode) "Done" else "Edit",
+                                                            onClick = { mailboxesEditMode = !mailboxesEditMode }
+                                                        ) {
+                                                            SfIcon(
+                                                                systemName = if (mailboxesEditMode) "checkmark" else "checklist",
+                                                                contentDescription = null,
+                                                                tint = if (mailboxesEditMode) colors.accent else colors.content
+                                                            )
+                                                        },
+                                                        GlasmioHeaderAction(
+                                                            key = "mbx.settings",
+                                                            visualKey = "gearshape",
+                                                            contentDescription = "Settings",
+                                                            onClick = { pushRoute(ROUTE_SETTINGS) }
+                                                        ) { SfIcon("gearshape", null) }
+                                                    )
+                                                )
+                                            )
+
+                                            // Inbox Top-Right: Select + ••• (`4326.jpg`, `4327.jpg`!)
+                                            key == ROUTE_INBOX -> listOf(
+                                                GlasmioHeaderGroup(
+                                                    key = "inbox_actions",
+                                                    actions = listOf(
+                                                        GlasmioHeaderAction(
+                                                            key = "inbox.select",
+                                                            visualKey = if (selectMode) "checkmark" else "checklist",
+                                                            contentDescription = if (selectMode) "Done" else "Select",
+                                                            onClick = {
+                                                                selectMode = !selectMode
+                                                                selectedIds = emptySet()
+                                                            }
+                                                        ) {
+                                                            SfIcon(
+                                                                systemName = if (selectMode) "checkmark" else "checklist",
+                                                                contentDescription = null,
+                                                                tint = if (selectMode) colors.accent else colors.content
+                                                            )
+                                                        },
+                                                        GlasmioHeaderAction(
+                                                            key = "inbox.more",
+                                                            visualKey = "ellipsis",
+                                                            contentDescription = "More options",
+                                                            onClick = { inboxMenuOpen = true },
+                                                            menuAnchor = inboxMenuAnchor
+                                                        ) { SfIcon("ellipsis", null) }
+                                                    )
+                                                )
+                                            )
+
+                                            // Thread Reader Top-Right: Authentic Apple Mail `^` / `v` Previous/Next message pill (`4330.jpg`, `4328.jpg`!)
+                                            key.startsWith(ROUTE_READER_PREFIX) -> {
+                                                val msgId = key.removePrefix(ROUTE_READER_PREFIX)
+                                                val idx = filteredMailboxMessages.indexOfFirst { it.id == msgId }
+                                                val hasPrev = idx > 0
+                                                val hasNext = idx in 0 until filteredMailboxMessages.lastIndex
+                                                listOf(
+                                                    GlasmioHeaderGroup(
+                                                        key = "reader_step",
+                                                        actions = listOf(
+                                                            GlasmioHeaderAction(
+                                                                key = "reader.prev",
+                                                                visualKey = "chevron.up",
+                                                                contentDescription = "Previous Message",
+                                                                enabled = hasPrev,
+                                                                onClick = {
+                                                                    if (hasPrev) {
+                                                                        val prev = filteredMailboxMessages[idx - 1]
+                                                                        backStack[backStack.lastIndex] = "$ROUTE_READER_PREFIX${prev.id}"
                                                                     }
-                                                                    Spacer(Modifier.weight(1f))
-                                                                    GlasmioIconButton(
-                                                                        onClick = { openReply(msg) },
-                                                                        backdrop = bottomBackdrop,
-                                                                        sampleBackdrop = false
-                                                                    ) { SfIcon("arrowshape.turn.up.left", "Reply", tint = colors.accent) }
                                                                 }
+                                                            ) { SfIcon("chevron.up", null) },
+                                                            GlasmioHeaderAction(
+                                                                key = "reader.next",
+                                                                visualKey = "chevron.down",
+                                                                contentDescription = "Next Message",
+                                                                enabled = hasNext,
+                                                                onClick = {
+                                                                    if (hasNext) {
+                                                                        val next = filteredMailboxMessages[idx + 1]
+                                                                        backStack[backStack.lastIndex] = "$ROUTE_READER_PREFIX${next.id}"
+                                                                    }
+                                                                }
+                                                            ) { SfIcon("chevron.down", null) }
+                                                        )
+                                                    )
+                                                )
+                                            }
+
+                                            key == ROUTE_SETTINGS -> listOf(
+                                                GlasmioHeaderGroup(
+                                                    key = "settings_actions",
+                                                    actions = listOf(
+                                                        GlasmioHeaderAction(
+                                                            key = "settings.theme",
+                                                            visualKey = if (isDark) "sun.max" else "moon",
+                                                            contentDescription = "Toggle Theme",
+                                                            onClick = { themeMode = if (isDark) ThemeMode.LIGHT else ThemeMode.DARK }
+                                                        ) { SfIcon(if (isDark) "sun.max" else "moon", null) }
+                                                    )
+                                                )
+                                            )
+                                            else -> emptyList()
+                                        }
+                                        GlasmioHeaderSpec(
+                                            title = routeTitle(key),
+                                            leading = leadingGroups,
+                                            trailing = trailingGroups,
+                                            scrollState = scrollState
+                                        )
+                                    },
+                                    bottomBar = {
+                                        val searchMorph = searchTransition.progressState.value.coerceIn(0f, 1f)
+                                        if (!searchOpen || searchMorph < 0.99f) {
+                                            GlasmioBackdropProvider(bottomBackdrop) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomCenter)
+                                                        .fillMaxWidth()
+                                                        .navigationBarsPadding()
+                                                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                                                        .glasmioNavigationScrollHint(navigationScrollState.scrollHintProgress)
+                                                        .graphicsLayer {
+                                                            alpha = (1f - searchMorph).coerceIn(0f, 1f)
+                                                            val s = 1f - 0.06f * searchMorph
+                                                            scaleX = s
+                                                            scaleY = s
+                                                            transformOrigin = TransformOrigin(
+                                                                if (layoutDirection == LayoutDirection.Rtl) 0f else 1f,
+                                                                1f
+                                                            )
+                                                        },
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    // Main Apple Mail Bottom Chrome
+                                                    when {
+                                                        currentRoute == ROUTE_MAILBOXES && mailboxesEditMode -> {
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.End
+                                                            ) {
+                                                                GlasmioButton(
+                                                                    onClick = { showNewMailbox = true },
+                                                                    backdrop = bottomBackdrop,
+                                                                    size = GlasmioButtonSize.Medium
+                                                                ) { Text("New Mailbox", fontWeight = FontWeight.SemiBold) }
                                                             }
                                                         }
-                                                    }
 
-                                                    selectMode -> {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .align(Alignment.BottomCenter)
-                                                                .fillMaxWidth()
-                                                                .navigationBarsPadding()
-                                                                .padding(horizontal = 16.dp, vertical = 12.dp)
-                                                        ) {
+                                                        currentRoute == ROUTE_MAILBOXES -> {
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.SpaceBetween
+                                                            ) {
+                                                                Text(
+                                                                    text = "Updated Just Now",
+                                                                    style = IosTypography.footnote,
+                                                                    color = colors.secondaryContent,
+                                                                    modifier = Modifier.padding(start = 6.dp)
+                                                                )
+                                                                GlasmioIconButton(
+                                                                    onClick = {
+                                                                        composeInitialDraft = null
+                                                                        composeVisible = true
+                                                                    },
+                                                                    backdrop = bottomBackdrop
+                                                                ) { SfIcon("square.and.pencil", "Compose") }
+                                                            }
+                                                        }
+
+                                                        currentRoute == ROUTE_INBOX && selectMode -> {
                                                             GlasmioToolbarContactRow(
                                                                 modifier = Modifier.fillMaxWidth(),
                                                                 backdrop = bottomBackdrop
@@ -1116,14 +979,14 @@ private fun MyMailPureGlasmioApp(onWindowConfig: (isDark: Boolean, hdrEnabled: B
 
                                                                 GlasmioButton(
                                                                     onClick = {
-                                                                        selectedIds.forEach(toggleFlag)
+                                                                        selectedIds.forEach(archiveMessage)
                                                                         selectMode = false
                                                                         selectedIds = emptySet()
                                                                     },
                                                                     modifier = Modifier.weight(1f),
                                                                     backdrop = bottomBackdrop,
                                                                     enabled = selectedIds.isNotEmpty()
-                                                                ) { Text("Flag") }
+                                                                ) { Text("Archive") }
 
                                                                 GlasmioButton(
                                                                     onClick = {
@@ -1138,53 +1001,365 @@ private fun MyMailPureGlasmioApp(onWindowConfig: (isDark: Boolean, hdrEnabled: B
                                                                 ) { Text("Trash") }
                                                             }
                                                         }
-                                                    }
 
-                                                    else -> {
-                                                        val horizontalMargin = if (bottomBarStyle == GlasmioNavigationBarStyle.Horizontal) {
-                                                            GlasmioAdaptiveNavigationDefaults.HorizontalLayoutSideMargin
-                                                        } else {
-                                                            GlasmioAdaptiveNavigationDefaults.PortraitLayoutSideMargin
-                                                        }
-                                                        // 100% Native Glasmio iOS 27 Navigation Bar:
-                                                        // - Sliding magnifying lens across tabs
-                                                        // - Dragging toward Search merges via C++ 6-point CASDF union!
-                                                        // - Auto-compacts into a circle on scroll down & expands on scroll up/tap!
-                                                        GlasmioNavigationBarWithTrailingItem(
-                                                            items = tabItems,
-                                                            trailingItem = GlasmioTabItem(TAB_SEARCH, "Search", SfSymbol.Search),
-                                                            selectedKey = selectedTab,
-                                                            onSelected = selectTab,
-                                                            onReselect = selectTab,
-                                                            onExpand = navigationScrollState::expand,
-                                                            compactProgress = compactProgress,
-                                                            style = bottomBarStyle,
-                                                            detachTrailingItem = detachSearchItem,
-                                                            backdrop = bottomBackdrop,
-                                                            onItemBoundsChanged = { k, bounds ->
-                                                                if (k == TAB_SEARCH) searchSourceBounds = bounds
-                                                            },
-                                                            iconOverrides = tabIconOverrides,
-                                                            modifier = Modifier
-                                                                .align(Alignment.BottomCenter)
-                                                                .fillMaxWidth()
-                                                                .padding(horizontal = horizontalMargin)
-                                                                .padding(bottom = bottomBarMargin)
-                                                                .glasmioNavigationScrollHint(navigationScrollState.scrollHintProgress)
-                                                                .windowInsetsPadding(bottomBarInsets)
-                                                                .graphicsLayer {
-                                                                    alpha = (1f - searchMorph).coerceIn(0f, 1f)
-                                                                    val s = 1f - 0.08f * searchMorph
-                                                                    scaleX = s
-                                                                    scaleY = s
-                                                                    transformOrigin = TransformOrigin(
-                                                                        if (layoutDirection == LayoutDirection.Rtl) 0f else 1f,
-                                                                        1f
+                                                        // 2-STATE ORIGINAL APPLE MAIL BOTTOM BAR (`4330.jpg`, `4326.jpg`!)
+                                                        // State A (Filtered): [Blue Filter] + [Filtered by ...] + [Search Circle] + [Compose Circle]
+                                                        // State B (Normal):   [Filter] — [Search Pill] — [Compose]
+                                                        currentRoute == ROUTE_INBOX && filterConfig.isActive -> {
+                                                            GlasmioToolbarContactRow(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                backdrop = bottomBackdrop
+                                                            ) {
+                                                                GlasmioIconButton(
+                                                                    onClick = { filterConfig = MailFilterConfig() },
+                                                                    backdrop = bottomBackdrop,
+                                                                    emphasis = GlassEmphasis.Prominent
+                                                                ) {
+                                                                    SfIcon("line.3.horizontal.decrease", "Clear Filters", tint = Color.White)
+                                                                }
+                                                                Column(
+                                                                    modifier = Modifier
+                                                                        .weight(1f)
+                                                                        .clip(ContinuousRoundedRectangle(14.dp))
+                                                                        .clickable { showFiltersSheet = true }
+                                                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                                                    horizontalAlignment = Alignment.CenterHorizontally
+                                                                ) {
+                                                                    Text("Filtered by", style = IosTypography.caption2, color = colors.secondaryContent)
+                                                                    Text(
+                                                                        text = filterConfig.summaryLabel,
+                                                                        style = IosTypography.caption1,
+                                                                        fontWeight = FontWeight.SemiBold,
+                                                                        color = colors.accent,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis
                                                                     )
                                                                 }
+                                                                GlasmioIconButton(
+                                                                    onClick = { searchOpen = true },
+                                                                    modifier = Modifier.onGloballyPositioned { searchSourceBounds = it.boundsInWindow() },
+                                                                    backdrop = bottomBackdrop
+                                                                ) { SfIcon("magnifyingglass", "Search") }
+
+                                                                GlasmioIconButton(
+                                                                    onClick = {
+                                                                        composeInitialDraft = null
+                                                                        composeVisible = true
+                                                                    },
+                                                                    backdrop = bottomBackdrop
+                                                                ) { SfIcon("square.and.pencil", "Compose") }
+                                                            }
+                                                        }
+
+                                                        currentRoute == ROUTE_INBOX -> {
+                                                            GlasmioToolbarContactRow(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                backdrop = bottomBackdrop
+                                                            ) {
+                                                                GlasmioIconButton(
+                                                                    onClick = { filterConfig = filterConfig.copy(unreadOnly = !filterConfig.unreadOnly) },
+                                                                    onLongClick = { showFiltersSheet = true },
+                                                                    backdrop = bottomBackdrop
+                                                                ) { SfIcon("line.3.horizontal.decrease", "Filter") }
+
+                                                                GlasmioButton(
+                                                                    onClick = { searchOpen = true },
+                                                                    modifier = Modifier
+                                                                        .weight(1f)
+                                                                        .onGloballyPositioned { searchSourceBounds = it.boundsInWindow() },
+                                                                    backdrop = bottomBackdrop
+                                                                ) {
+                                                                    SfIcon("magnifyingglass", null, size = 16.dp, tint = colors.secondaryContent)
+                                                                    Spacer(Modifier.width(8.dp))
+                                                                    Text("Search", style = IosTypography.body, color = colors.secondaryContent)
+                                                                }
+
+                                                                GlasmioIconButton(
+                                                                    onClick = {
+                                                                        composeInitialDraft = null
+                                                                        composeVisible = true
+                                                                    },
+                                                                    backdrop = bottomBackdrop
+                                                                ) { SfIcon("square.and.pencil", "Compose") }
+                                                            }
+                                                        }
+
+                                                        // Thread Reader Bottom Bar (`4330.jpg` / `4329.jpg`): [Trash | Archive | Reply] + Separate [Compose]!
+                                                        currentRoute.startsWith(ROUTE_READER_PREFIX) -> {
+                                                            val msgId = currentRoute.removePrefix(ROUTE_READER_PREFIX)
+                                                            val msg = messages.firstOrNull { it.id == msgId }
+                                                            if (msg != null) {
+                                                                Row(
+                                                                    modifier = Modifier.fillMaxWidth(),
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                                ) {
+                                                                    GlasmioBottomToolbar(
+                                                                        modifier = Modifier.weight(1f),
+                                                                        backdrop = bottomBackdrop
+                                                                    ) {
+                                                                        GlasmioIconButton(
+                                                                            onClick = { confirmTrashId = msg.id },
+                                                                            backdrop = bottomBackdrop,
+                                                                            sampleBackdrop = false
+                                                                        ) { SfIcon("trash", "Trash", tint = colors.destructive) }
+                                                                        Spacer(Modifier.weight(1f))
+                                                                        GlasmioIconButton(
+                                                                            onClick = { archiveMessage(msg.id) },
+                                                                            backdrop = bottomBackdrop,
+                                                                            sampleBackdrop = false
+                                                                        ) { SfIcon("archivebox", "Archive", tint = colors.content) }
+                                                                        Spacer(Modifier.weight(1f))
+                                                                        GlasmioIconButton(
+                                                                            onClick = { replyActionTarget = msg },
+                                                                            backdrop = bottomBackdrop,
+                                                                            sampleBackdrop = false
+                                                                        ) { SfIcon("arrowshape.turn.up.left", "Reply & Actions", tint = colors.accent) }
+                                                                    }
+                                                                    GlasmioIconButton(
+                                                                        onClick = {
+                                                                            composeInitialDraft = null
+                                                                            composeVisible = true
+                                                                        },
+                                                                        backdrop = bottomBackdrop
+                                                                    ) { SfIcon("square.and.pencil", "New Message") }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    // Minimized Draft Dock Pill (`4332.jpg` / `4327.jpg` -> "New Message"!)
+                                                    minimizedDraft?.let { draft ->
+                                                        GlassSurface(
+                                                            backdrop = bottomBackdrop,
+                                                            material = NavigationGlassMaterial.RegularMedium,
+                                                            shape = ContinuousRoundedRectangle(18.dp),
+                                                            onClick = {
+                                                                composeInitialDraft = draft
+                                                                minimizedDraft = null
+                                                                composeVisible = true
+                                                            },
+                                                            modifier = Modifier.fillMaxWidth()
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.Center
+                                                            ) {
+                                                                Text(
+                                                                    text = draft.subject.ifBlank { "New Message" },
+                                                                    style = IosTypography.subheadline,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    color = colors.content,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                ) { headerPadding ->
+                                    GlasmioNavDisplay(
+                                        backStack = backStack,
+                                        motion = headerMotion,
+                                        modifier = Modifier.fillMaxSize(),
+                                        swipeBackEnabled = !showWelcome && !searchOpen && !composeVisible,
+                                        onBack = popRoute
+                                    ) { entryKey ->
+                                        NavEntry(key = entryKey, contentKey = entryKey) {
+                                            Box(
+                                                Modifier
+                                                    .fillMaxSize()
+                                                    .then(
+                                                        if (currentRoute == entryKey) {
+                                                            Modifier.nestedScroll(navigationScrollState.nestedScrollConnection)
+                                                        } else Modifier
+                                                    )
+                                            ) {
+                                                val extraDraftSpace = if (minimizedDraft != null) 56.dp else 0.dp
+                                                when {
+                                                    entryKey == ROUTE_MAILBOXES -> {
+                                                        MailboxesScreen(
+                                                            smartMailboxes = smartMailboxes,
+                                                            onReorderSmartMailboxes = { smartMailboxes = it },
+                                                            onToggleSmartMailbox = { k ->
+                                                                smartMailboxes = smartMailboxes.map {
+                                                                    if (it.key == k) it.copy(enabled = !it.enabled) else it
+                                                                }
+                                                            },
+                                                            accounts = accounts,
+                                                            messages = messages,
+                                                            editMode = mailboxesEditMode,
+                                                            headerPadding = headerPadding,
+                                                            bottomPadding = 76.dp + extraDraftSpace,
+                                                            onBindPageScroll = { pageScrollMap[entryKey] = it },
+                                                            onCollapseChanged = { collapseMap[entryKey] = it },
+                                                            onSelectMailbox = { title, filterKey ->
+                                                                activeMailboxTitle = title
+                                                                activeMailboxFilter = filterKey
+                                                                selectMode = false
+                                                                selectedIds = emptySet()
+                                                                filterConfig = MailFilterConfig()
+                                                                pushRoute(ROUTE_INBOX)
+                                                            },
+                                                            onOpenVipList = { showVipList = true },
+                                                            onOpenAddAccount = { showAddAccount = true }
+                                                        )
+                                                    }
+
+                                                    entryKey == ROUTE_INBOX -> {
+                                                        InboxScreen(
+                                                            title = activeMailboxTitle,
+                                                            messages = filteredMailboxMessages,
+                                                            supportsCategories = activeMailboxFilter == "all_inboxes",
+                                                            viewMode = inboxViewMode,
+                                                            showContactPhotos = showContactPhotos,
+                                                            activeCategory = activeCategory,
+                                                            onSelectCategory = { activeCategory = it },
+                                                            filterConfig = filterConfig,
+                                                            undoSendSeconds = undoSendSeconds,
+                                                            onUndoSend = performUndoSend,
+                                                            selectMode = selectMode,
+                                                            selectedIds = selectedIds,
+                                                            onToggleSelectId = { id ->
+                                                                selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+                                                            },
+                                                            isRefreshing = isRefreshing,
+                                                            syncProgress = syncProgress,
+                                                            onRefresh = triggerSync,
+                                                            headerPadding = headerPadding,
+                                                            bottomPadding = 86.dp + extraDraftSpace,
+                                                            onBindPageScroll = { pageScrollMap[entryKey] = it },
+                                                            onCollapseChanged = { collapseMap[entryKey] = it },
+                                                            onOpenMessage = openReader,
+                                                            onReplyMessage = { openReplyCompose(it, "Re:") },
+                                                            onToggleRead = toggleRead,
+                                                            onToggleFlag = toggleFlag,
+                                                            onArchive = archiveMessage,
+                                                            onTrash = trashMessage,
+                                                            onQuickRemind = { msg, whenLabel ->
+                                                                messages = messages.map {
+                                                                    if (it.id == msg.id) it.copy(reminderLabel = whenLabel) else it
+                                                                }
+                                                                toastHost.show(
+                                                                    title = "Reminder Set",
+                                                                    body = whenLabel,
+                                                                    icon = { SfIcon("clock.fill", null, tint = Color(0xFF5856D6)) }
+                                                                )
+                                                            },
+                                                            onOpenCustomRemind = { remindTarget = it },
+                                                            onOpenCategorizeSender = { categorizeTarget = it },
+                                                            onPinOtpLiveUpdate = { msg ->
+                                                                msg.otpCode?.let { code -> startOtpLiveUpdate(msg.senderName, code) }
+                                                            }
+                                                        )
+                                                    }
+
+                                                    entryKey.startsWith(ROUTE_READER_PREFIX) -> {
+                                                        val id = entryKey.removePrefix(ROUTE_READER_PREFIX)
+                                                        val msg = messages.firstOrNull { it.id == id }
+                                                        if (msg != null) {
+                                                            ThreadReaderScreen(
+                                                                message = msg,
+                                                                headerPadding = headerPadding,
+                                                                bottomPadding = 90.dp + extraDraftSpace,
+                                                                onBindPageScroll = { pageScrollMap[entryKey] = it },
+                                                                onCollapseChanged = { collapseMap[entryKey] = it },
+                                                                onUnsubscribe = {
+                                                                    toastHost.show(
+                                                                        title = "Unsubscribed",
+                                                                        body = msg.senderName,
+                                                                        icon = { SfIcon("checkmark.circle.fill", null, tint = Color(0xFF34C759)) }
+                                                                    )
+                                                                },
+                                                                onCopyOtp = { code ->
+                                                                    copyTextToClipboard("OTP", code)
+                                                                    toastHost.show(
+                                                                        title = "Copied OTP $code",
+                                                                        icon = { SfIcon("doc.on.doc", null, tint = colors.accent) }
+                                                                    )
+                                                                },
+                                                                onPinOtpLiveUpdate = { code ->
+                                                                    startOtpLiveUpdate(msg.senderName, code)
+                                                                },
+                                                                onDownloadAttachment = { fileName ->
+                                                                    startDownloadLiveUpdate(fileName)
+                                                                },
+                                                                onToggleVipSender = {
+                                                                    val nextVip = !msg.isVip
+                                                                    messages = messages.map {
+                                                                        if (it.senderEmail == msg.senderEmail) it.copy(isVip = nextVip) else it
+                                                                    }
+                                                                    if (nextVip && vips.none { it.second == msg.senderEmail }) {
+                                                                        vips = vips + (msg.senderName to msg.senderEmail)
+                                                                    }
+                                                                    toastHost.show(
+                                                                        title = if (nextVip) "Added to VIP" else "Removed from VIP",
+                                                                        body = msg.senderName,
+                                                                        icon = { SfIcon("star.fill", null, tint = Color(0xFFFF9500)) }
+                                                                    )
+                                                                },
+                                                                onCategorizeSender = { categorizeTarget = msg },
+                                                                onBlockSender = {
+                                                                    val nextBlock = !msg.isBlocked
+                                                                    messages = messages.map {
+                                                                        if (it.senderEmail == msg.senderEmail) it.copy(isBlocked = nextBlock) else it
+                                                                    }
+                                                                    toastHost.show(
+                                                                        title = if (nextBlock) "Sender Blocked" else "Sender Unblocked",
+                                                                        body = msg.senderName,
+                                                                        icon = { SfIcon("nosign", null, tint = colors.destructive) }
+                                                                    )
+                                                                }
+                                                            )
+                                                        }
+                                                    }
+
+                                                    entryKey == ROUTE_SETTINGS -> {
+                                                        SettingsScreen(
+                                                            themeMode = themeMode,
+                                                            onThemeModeChange = { themeMode = it },
+                                                            dynamicTypeSize = dynamicTypeSize,
+                                                            onDynamicTypeSizeChange = { dynamicTypeSize = it },
+                                                            adaptiveGlass = adaptiveGlass,
+                                                            onAdaptiveGlassChange = { adaptiveGlass = it },
+                                                            glassDiffusion = glassDiffusion,
+                                                            onGlassDiffusionChange = { glassDiffusion = it },
+                                                            progressiveTopBarBlur = progressiveTopBarBlur,
+                                                            onProgressiveTopBarBlurChange = { progressiveTopBarBlur = it },
+                                                            reduceTransparency = reduceTransparency,
+                                                            onReduceTransparencyChange = { reduceTransparency = it },
+                                                            hdrEffects = hdrEffects,
+                                                            onHdrEffectsChange = { hdrEffects = it },
+                                                            liveUpdatesEnabled = liveUpdatesEnabled,
+                                                            onLiveUpdatesEnabledChange = { liveUpdatesEnabled = it },
+                                                            onTestOtpLiveUpdate = { startOtpLiveUpdate("Axis Bank Security", "849206") },
+                                                            onTestDownloadLiveUpdate = { startDownloadLiveUpdate("EV_Sanction_DO_2027.pdf") },
+                                                            headerPadding = headerPadding,
+                                                            bottomPadding = 24.dp,
+                                                            onBindPageScroll = { pageScrollMap[entryKey] = it },
+                                                            onCollapseChanged = { collapseMap[entryKey] = it },
+                                                            onOpenAddAccount = { showAddAccount = true },
+                                                            onOpenGlassStudio = { pushRoute(ROUTE_GLASS_STUDIO) },
+                                                            onReplayWelcome = {
+                                                                revealingWelcome = false
+                                                                showWelcome = true
+                                                            }
+                                                        )
+                                                    }
+
+                                                    entryKey == ROUTE_GLASS_STUDIO -> {
+                                                        GlassMaterialStudioScreen(
+                                                            headerPadding = headerPadding,
+                                                            bottomPadding = 24.dp,
+                                                            onCollapseChanged = { collapseMap[entryKey] = it }
                                                         )
                                                     }
                                                 }
+                                                GlasmioPageTitle(entryKey)
                                             }
                                         }
                                     }
@@ -1193,20 +1368,53 @@ private fun MyMailPureGlasmioApp(onWindowConfig: (isDark: Boolean, hdrEnabled: B
                         }
                     }
 
-                    // Toolbar-anchored C++ SDF Cascading Menu (Inbox/Flagged/Folder •••)
+                    // Inbox `•••` Cascading Menu (`4321.jpg`: Categories | List View + Show Contact Photos + About Categories + Filters + Settings!)
                     if (inboxMenuOpen) {
                         GlasmioCascadingMenu(
                             anchorBounds = inboxMenuAnchor.bounds,
                             menuAnchorState = inboxMenuAnchor,
                             expandFromAnchor = Alignment.End,
-                            title = "Mailbox Options",
-                            expandedDescription = "Mailbox actions",
+                            title = "Inbox Options",
+                            expandedDescription = "Inbox view options",
                             collapsedDescription = "Close",
                             onDismiss = { inboxMenuOpen = false },
                             headerActions = listOf(
-                                GlasmioCascadingMenuItem("Sync", systemName = "arrow.clockwise", onClick = triggerSync),
                                 GlasmioCascadingMenuItem(
-                                    title = "Read All",
+                                    title = "Categories",
+                                    systemName = "tray.full",
+                                    onClick = { inboxViewMode = InboxViewMode.CATEGORIES }
+                                ),
+                                GlasmioCascadingMenuItem(
+                                    title = "List View",
+                                    systemName = "list.bullet",
+                                    onClick = { inboxViewMode = InboxViewMode.LIST }
+                                ),
+                                GlasmioCascadingMenuItem(
+                                    title = "Sync",
+                                    systemName = "arrow.clockwise",
+                                    onClick = triggerSync
+                                )
+                            ),
+                            items = listOf(
+                                GlasmioCascadingMenuItem(
+                                    title = "About Categories",
+                                    systemName = "info.circle",
+                                    onClick = { showAboutCategories = true }
+                                ),
+                                GlasmioCascadingMenuItem(
+                                    title = "Show Contact Photos",
+                                    systemName = "person.crop.circle",
+                                    checked = showContactPhotos,
+                                    onClick = { showContactPhotos = !showContactPhotos }
+                                ),
+                                GlasmioCascadingMenuItem(
+                                    title = "Filters…",
+                                    systemName = "line.3.horizontal.decrease",
+                                    separatorBefore = true,
+                                    onClick = { showFiltersSheet = true }
+                                ),
+                                GlasmioCascadingMenuItem(
+                                    title = "Mark All as Read",
                                     systemName = "envelope.open",
                                     onClick = {
                                         messages = messages.map { it.copy(isUnread = false) }
@@ -1217,101 +1425,254 @@ private fun MyMailPureGlasmioApp(onWindowConfig: (isDark: Boolean, hdrEnabled: B
                                     }
                                 ),
                                 GlasmioCascadingMenuItem(
-                                    title = if (isDark) "Light" else "Dark",
-                                    systemName = if (isDark) "sun.max" else "moon",
-                                    onClick = {
-                                        val next = if (isDark) ThemeMode.LIGHT else ThemeMode.DARK
-                                        themeMode = next
-                                        toastHost.show(
-                                            title = if (next == ThemeMode.DARK) "Dark Mode" else "Light Mode",
-                                            icon = { SfIcon(if (next == ThemeMode.DARK) "moon" else "sun.max", null, tint = colors.accent) }
-                                        )
-                                    }
-                                )
-                            ),
-                            items = listOf(
-                                GlasmioCascadingMenuItem(
-                                    title = "Filter",
-                                    systemName = "line.3.horizontal.decrease",
-                                    children = listOf(
-                                        GlasmioCascadingMenuItem(
-                                            title = "All Mail",
-                                            systemName = "tray.full",
-                                            checked = !unreadFilterOn && activeCategory == MailCategory.ALL,
-                                            onClick = {
-                                                activeCategory = MailCategory.ALL
-                                                unreadFilterOn = false
-                                            }
-                                        ),
-                                        GlasmioCascadingMenuItem(
-                                            title = "Unread Only",
-                                            systemName = "envelope.badge",
-                                            checked = unreadFilterOn,
-                                            onClick = { unreadFilterOn = !unreadFilterOn }
-                                        ),
-                                        GlasmioCascadingMenuItem(
-                                            title = "Primary",
-                                            systemName = "person.fill",
-                                            checked = activeCategory == MailCategory.PRIMARY,
-                                            onClick = { activeCategory = MailCategory.PRIMARY }
-                                        ),
-                                        GlasmioCascadingMenuItem(
-                                            title = "Orders",
-                                            systemName = "cart.fill",
-                                            checked = activeCategory == MailCategory.TRANSACTIONS,
-                                            onClick = { activeCategory = MailCategory.TRANSACTIONS }
-                                        )
-                                    )
-                                ),
-                                GlasmioCascadingMenuItem(
-                                    title = "Adaptive Glass Preview",
-                                    systemName = "sparkles",
+                                    title = "Pin OTP Live Update",
+                                    systemName = "key.fill",
                                     separatorBefore = true,
-                                    onClick = { pushRoute(ROUTE_GLASS_STUDIO) }
+                                    onClick = { startOtpLiveUpdate("Axis Bank Security", "849206") }
                                 ),
                                 GlasmioCascadingMenuItem(
-                                    title = "Replay Welcome",
-                                    systemName = "arrow.clockwise",
-                                    onClick = {
-                                        revealingWelcome = false
-                                        showWelcome = true
-                                    }
+                                    title = "Add Account",
+                                    systemName = "plus.circle.fill",
+                                    onClick = { showAddAccount = true }
+                                ),
+                                GlasmioCascadingMenuItem(
+                                    title = "Settings",
+                                    systemName = "gearshape",
+                                    onClick = { pushRoute(ROUTE_SETTINGS) }
                                 )
                             )
                         )
                     }
 
-                    // Native Glasmio Compose Sheet
+                    // All Native 3D Glasmio Apple Mail Sheets!
                     ComposeSheet(
-                        visible = showCompose,
-                        initialTo = composeReplyTo,
-                        initialSubject = composeReplySubj,
-                        onDismiss = { showCompose = false },
-                        onSend = { to, subj, body, scheduled ->
+                        visible = composeVisible,
+                        accounts = accounts,
+                        initialDraft = composeInitialDraft,
+                        onDismissDiscard = {
+                            composeVisible = false
+                            composeInitialDraft = null
+                        },
+                        onMinimizeDraft = { snap ->
+                            minimizedDraft = snap
+                            composeVisible = false
+                        },
+                        onSaveDraft = { snap ->
+                            val draftItem = MailItem(
+                                id = snap.id,
+                                accountId = snap.fromAccountId.ifBlank { accounts.first().id },
+                                folderName = "Drafts",
+                                senderName = snap.to.ifBlank { "No Recipient" },
+                                senderEmail = snap.to,
+                                subject = snap.subject.ifBlank { "(No Subject)" },
+                                snippet = snap.body.ifBlank { "(Draft)" },
+                                body = snap.body,
+                                timestampLabel = "Draft",
+                                isToday = true,
+                                hasAttachments = snap.attachments.isNotEmpty(),
+                                attachmentName = snap.attachments.firstOrNull()?.name
+                            )
+                            messages = listOf(draftItem) + messages.filterNot { it.id == snap.id }
+                            composeVisible = false
+                            composeInitialDraft = null
+                            toastHost.show(
+                                title = "Saved to Drafts",
+                                body = draftItem.subject,
+                                icon = { SfIcon("doc.text", null, tint = colors.accent) }
+                            )
+                        },
+                        onSend = { fromId, to, subj, body, atts, scheduled ->
+                            val id = "sent_${System.currentTimeMillis()}"
                             val newItem = MailItem(
-                                id = "sent_${System.currentTimeMillis()}",
-                                accountId = "acc_work",
+                                id = id,
+                                accountId = fromId.ifBlank { accounts.first().id },
                                 folderName = "Sent",
                                 senderName = "Me",
-                                senderEmail = "work@mymail.app",
+                                senderEmail = accounts.firstOrNull { it.id == fromId }?.email ?: "me@mymail.app",
                                 toEmails = to.ifBlank { "recipient@example.com" },
                                 subject = subj,
                                 snippet = body.ifBlank { "(No content)" },
                                 body = body.ifBlank { "(No content)" },
                                 timestampLabel = if (scheduled) "Scheduled" else "Just now",
-                                isUnread = false
+                                isToday = true,
+                                hasAttachments = atts.isNotEmpty(),
+                                attachmentName = atts.firstOrNull()?.name,
+                                attachmentSizeLabel = atts.firstOrNull()?.sizeLabel
                             )
+                            val draftCopy = DraftSnapshot(id, fromId, to, subj, body, atts)
                             messages = listOf(newItem) + messages
-                            showCompose = false
-                            toastHost.show(
-                                title = if (scheduled) "Message Scheduled" else "Message Sent",
-                                body = newItem.subject,
-                                icon = { SfIcon("paperplane.fill", null, tint = colors.accent) }
-                            )
+                            composeVisible = false
+                            composeInitialDraft = null
+                            minimizedDraft = null
+
+                            if (scheduled) {
+                                toastHost.show(
+                                    title = "Message Scheduled",
+                                    body = subj,
+                                    icon = { SfIcon("clock.fill", null, tint = colors.accent) }
+                                )
+                            } else {
+                                // Start 8s Undo Send countdown (in-app pill + Android 16 Live Update chip!)
+                                pendingSendDraft = draftCopy
+                                pendingSentMailId = id
+                                undoSendJob?.cancel()
+                                undoSendJob = scope.launch {
+                                    for (rem in 8 downTo 1) {
+                                        if (!isActive) break
+                                        undoSendSeconds = rem
+                                        if (liveUpdatesEnabled && MailLiveUpdateManager.hasNotificationPermission(context)) {
+                                            MailLiveUpdateManager.showUndoSendLiveUpdate(context, subj, rem, 8)
+                                        }
+                                        delay(1000L)
+                                    }
+                                    undoSendSeconds = 0
+                                    pendingSendDraft = null
+                                    pendingSentMailId = null
+                                    MailLiveUpdateManager.cancel(context, MailLiveUpdateManager.NOTIF_ID_UNDO_SEND)
+                                }
+                                toastHost.show(
+                                    title = "Sending Message",
+                                    body = subj,
+                                    actionLabel = "Undo",
+                                    onAction = performUndoSend,
+                                    durationMillis = 4_500L,
+                                    icon = { SfIcon("paperplane.fill", null, tint = colors.accent) }
+                                )
+                            }
                         }
                     )
 
-                    // Native Glasmio Destructive Alert Dialog
+                    FiltersSheet(
+                        visible = showFiltersSheet,
+                        config = filterConfig,
+                        onApply = { filterConfig = it },
+                        onDismiss = { showFiltersSheet = false }
+                    )
+
+                    RemindMeSheet(
+                        visible = remindTarget != null,
+                        hasExistingReminder = !remindTarget?.reminderLabel.isNullOrBlank(),
+                        onSaveReminder = { label ->
+                            val target = remindTarget
+                            if (target != null) {
+                                messages = messages.map { if (it.id == target.id) it.copy(reminderLabel = label) else it }
+                                toastHost.show(
+                                    title = "Reminder Set",
+                                    body = label,
+                                    icon = { SfIcon("clock.fill", null, tint = Color(0xFF5856D6)) }
+                                )
+                            }
+                        },
+                        onRemoveReminder = {
+                            val target = remindTarget
+                            if (target != null) {
+                                messages = messages.map { if (it.id == target.id) it.copy(reminderLabel = null) else it }
+                            }
+                        },
+                        onDismiss = { remindTarget = null }
+                    )
+
+                    CategorizeSenderSheet(
+                        visible = categorizeTarget != null,
+                        senderName = categorizeTarget?.senderName.orEmpty(),
+                        currentCategory = categorizeTarget?.category ?: MailCategory.PRIMARY,
+                        onSelectCategory = { newCat ->
+                            val target = categorizeTarget
+                            if (target != null) {
+                                messages = messages.map {
+                                    if (it.senderEmail == target.senderEmail) it.copy(category = newCat) else it
+                                }
+                                toastHost.show(
+                                    title = "Sender Recategorized",
+                                    body = "${target.senderName} → ${newCat.label}",
+                                    icon = { SfIcon(newCat.sfSymbol, null, tint = newCat.accentColor) }
+                                )
+                            }
+                        },
+                        onDismiss = { categorizeTarget = null }
+                    )
+
+                    AboutCategoriesSheet(
+                        visible = showAboutCategories,
+                        messages = messages,
+                        onResetCategorization = {
+                            messages = SampleMailData.initialMessages
+                            toastHost.show(
+                                title = "Categorization Reset",
+                                icon = { SfIcon("arrow.clockwise", null, tint = colors.accent) }
+                            )
+                        },
+                        onDismiss = { showAboutCategories = false }
+                    )
+
+                    VipListSheet(
+                        visible = showVipList,
+                        vips = vips,
+                        onAddVip = { name, email ->
+                            vips = vips + (name to email)
+                            messages = messages.map { if (it.senderEmail.equals(email, true)) it.copy(isVip = true) else it }
+                        },
+                        onRemoveVip = { email ->
+                            vips = vips.filterNot { it.second.equals(email, true) }
+                            messages = messages.map { if (it.senderEmail.equals(email, true)) it.copy(isVip = false) else it }
+                        },
+                        onDismiss = { showVipList = false }
+                    )
+
+                    NewMailboxSheet(
+                        visible = showNewMailbox,
+                        accounts = accounts,
+                        onCreateMailbox = { accId, folderName ->
+                            accounts = accounts.map { acc ->
+                                if (acc.id == accId && folderName !in acc.folders) {
+                                    acc.copy(folders = acc.folders + folderName)
+                                } else acc
+                            }
+                            toastHost.show(
+                                title = "Mailbox Created",
+                                body = folderName,
+                                icon = { SfIcon("folder.fill", null, tint = colors.accent) }
+                            )
+                        },
+                        onDismiss = { showNewMailbox = false }
+                    )
+
+                    ReaderReplyActionSheet(
+                        visible = replyActionTarget != null,
+                        message = replyActionTarget,
+                        onReply = { replyActionTarget?.let { openReplyCompose(it, "Re:") } },
+                        onReplyAll = { replyActionTarget?.let { openReplyCompose(it, "Re:") } },
+                        onForward = { replyActionTarget?.let { openReplyCompose(it, "Fwd:") } },
+                        onArchive = { replyActionTarget?.let { archiveMessage(it.id) } },
+                        onRemindMe = { remindTarget = replyActionTarget },
+                        onToggleFlag = { replyActionTarget?.let { toggleFlag(it.id) } },
+                        onToggleUnread = { replyActionTarget?.let { toggleRead(it.id) } },
+                        onCategorizeSender = { categorizeTarget = replyActionTarget },
+                        onTrash = { replyActionTarget?.let { trashMessage(it.id) } },
+                        onBlockSender = {
+                            replyActionTarget?.let { msg ->
+                                messages = messages.map { if (it.senderEmail == msg.senderEmail) it.copy(isBlocked = !it.isBlocked) else it }
+                            }
+                        },
+                        onPinOtpLiveUpdate = { code ->
+                            replyActionTarget?.let { startOtpLiveUpdate(it.senderName, code) }
+                        },
+                        onDismiss = { replyActionTarget = null }
+                    )
+
+                    AddAccountFlowSheet(
+                        visible = showAddAccount,
+                        onAccountAdded = { newAcc, protectPrivacy ->
+                            accounts = accounts + newAcc
+                            toastHost.show(
+                                title = "Account Added",
+                                body = "${newAcc.email} · Privacy ${if (protectPrivacy) "On" else "Standard"}",
+                                icon = { SfIcon("checkmark.circle.fill", null, tint = Color(0xFF34C759)) }
+                            )
+                        },
+                        onDismiss = { showAddAccount = false }
+                    )
+
                     GlasmioAlertDialog(
                         visible = confirmTrashId != null,
                         onDismissRequest = { confirmTrashId = null },
@@ -1331,7 +1692,6 @@ private fun MyMailPureGlasmioApp(onWindowConfig: (isDark: Boolean, hdrEnabled: B
                         )
                     )
 
-                    // Welcome Overlay dissolving cleanly into the live Glasmio app!
                     if (showWelcome) {
                         Box(
                             modifier = Modifier
@@ -1349,76 +1709,13 @@ private fun MyMailPureGlasmioApp(onWindowConfig: (isDark: Boolean, hdrEnabled: B
                         }
                     }
 
-                    GlasmioToastHost(toastHost)
+                    // True Refractive Liquid Glass Toast Host (supports Undo / Copy pill actions!)
+                    LiquidGlassToastHost(
+                        state = toastHost,
+                        backdrop = bottomBackdrop
+                    )
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun MailSidebar(
-    selectedTab: String,
-    unreadCount: Int,
-    flaggedCount: Int,
-    onSelectTab: (String) -> Unit,
-    onOpenSearch: () -> Unit,
-    onHideSidebar: () -> Unit
-) {
-    val colors = GlasmioTheme.colors
-    var query by remember { mutableStateOf("") }
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .windowInsetsPadding(WindowInsets.captionBar.only(WindowInsetsSides.Top))
-            .padding(horizontal = 10.dp)
-    ) {
-        GlasmioSidebarToolbar(
-            leading = { Text("My Mail", style = IosTypography.headline, modifier = Modifier.padding(start = 12.dp)) },
-            trailing = {
-                GlasmioIconButton(onClick = onHideSidebar) {
-                    GlasmioSidebarToggleIcon()
-                }
-            }
-        )
-        GlasmioSidebarSearchField(
-            query = query,
-            onQueryChange = { query = it },
-            onSearch = onOpenSearch,
-            placeholder = "Search Mail"
-        )
-        GlasmioSidebarSectionHeader("Mail")
-        GlasmioSidebarRow(
-            title = "All Inboxes",
-            selected = selectedTab == TAB_INBOX,
-            onClick = { onSelectTab(TAB_INBOX) },
-            leading = { SfIcon("tray.full", null, size = 20.dp, tint = colors.accent) },
-            trailing = {
-                if (unreadCount > 0) Text(unreadCount.toString(), style = IosTypography.subheadline, color = colors.secondaryContent)
-            }
-        )
-        GlasmioSidebarRow(
-            title = "Mailboxes",
-            selected = selectedTab == TAB_MAILBOXES,
-            onClick = { onSelectTab(TAB_MAILBOXES) },
-            leading = { SfIcon("tray.2", null, size = 20.dp, tint = colors.accent) }
-        )
-        GlasmioSidebarRow(
-            title = "Flagged",
-            selected = selectedTab == TAB_FLAGGED,
-            onClick = { onSelectTab(TAB_FLAGGED) },
-            leading = { SfIcon("flag.fill", null, size = 20.dp, tint = Color(0xFFFF9500)) },
-            trailing = {
-                if (flaggedCount > 0) Text(flaggedCount.toString(), style = IosTypography.subheadline, color = colors.secondaryContent)
-            }
-        )
-        GlasmioSidebarRow(
-            title = "Settings",
-            selected = selectedTab == TAB_SETTINGS,
-            onClick = { onSelectTab(TAB_SETTINGS) },
-            leading = { SfIcon("gearshape", null, size = 20.dp, tint = colors.accent) }
-        )
     }
 }

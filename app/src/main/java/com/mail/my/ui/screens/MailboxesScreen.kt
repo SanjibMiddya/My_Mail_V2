@@ -9,10 +9,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -25,12 +27,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mail.my.data.model.MailAccount
 import com.mail.my.data.model.MailItem
+import com.mail.my.data.model.SmartMailboxSpec
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.IosCardGroupSpacing
 import io.github.neoruaa.glasmio.core.IosPageHorizontalPadding
@@ -44,16 +48,23 @@ import io.github.neoruaa.glasmio.ui.GlasmioCardTitle
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedTableFooter
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
+import io.github.neoruaa.glasmio.ui.GlasmioReorderableGroup
 
 @Composable
 fun MailboxesScreen(
+    smartMailboxes: List<SmartMailboxSpec>,
+    onReorderSmartMailboxes: (List<SmartMailboxSpec>) -> Unit,
+    onToggleSmartMailbox: (String) -> Unit,
     accounts: List<MailAccount>,
     messages: List<MailItem>,
+    editMode: Boolean,
     headerPadding: PaddingValues,
     bottomPadding: Dp,
     onBindPageScroll: (ScrollableState?) -> Unit,
     onCollapseChanged: (Float) -> Unit,
-    onSelectMailbox: (title: String, filterKey: String) -> Unit
+    onSelectMailbox: (title: String, filterKey: String) -> Unit,
+    onOpenVipList: () -> Unit,
+    onOpenAddAccount: () -> Unit
 ) {
     val colors = GlasmioTheme.colors
     val listState = rememberLazyListState()
@@ -66,16 +77,22 @@ fun MailboxesScreen(
     }
     SideEffect { onCollapseChanged(titleMotion.title.value) }
 
-    val allUnread = remember(messages) { messages.count { it.folderName == "Inbox" && it.isUnread } }
-    val totalUnread = remember(messages) { messages.count { it.isUnread } }
-    val flaggedCount = remember(messages) { messages.count { it.isFlagged } }
-    val attachCount = remember(messages) { messages.count { it.hasAttachments } }
+    fun smartCount(key: String): Int = when (key) {
+        "all_inboxes" -> messages.count { it.folderName == "Inbox" && it.isUnread }
+        "vip" -> messages.count { it.isVip }
+        "flagged" -> messages.count { it.isFlagged }
+        "unread" -> messages.count { it.isUnread }
+        "remind_me" -> messages.count { !it.reminderLabel.isNullOrBlank() }
+        "attachments" -> messages.count { it.hasAttachments }
+        "today" -> messages.count { it.isToday }
+        else -> 0
+    }
 
     val bodyPadding = PaddingValues(
         start = IosPageHorizontalPadding,
         top = headerPadding.calculateTopPadding(),
         end = IosPageHorizontalPadding,
-        bottom = bottomPadding + 24.dp
+        bottom = bottomPadding + 28.dp
     )
 
     GlasmioPageBody(
@@ -92,46 +109,113 @@ fun MailboxesScreen(
             verticalArrangement = Arrangement.spacedBy(IosCardGroupSpacing)
         ) {
             item(key = "mailboxes_large_title") {
-                Text(
-                    text = "Mailboxes",
-                    style = IosTypography.largeTitle,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.content,
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .graphicsLayer { alpha = (1f - titleMotion.title.value).coerceIn(0f, 1f) }
                         .padding(horizontal = 4.dp)
-                )
+                ) {
+                    Text(
+                        text = "Mailboxes",
+                        style = IosTypography.largeTitle,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.content
+                    )
+                    Text(
+                        text = if (editMode) "Drag handles to reorder · Tap to show or hide" else "Updated Just Now",
+                        style = IosTypography.footnote,
+                        color = colors.secondaryContent
+                    )
+                }
             }
 
-            item(key = "smart_mailboxes") {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    GlasmioCardTitle("Smart Mailboxes")
+            item(key = "smart_mailboxes_group") {
+                if (editMode) {
+                    // Authentic Apple Mail Edit Mode (`4332.jpg`): Leading checkmarks + native GlasmioReorderableGroup drag handles!
+                    GlasmioReorderableGroup(
+                        items = smartMailboxes,
+                        onReorder = onReorderSmartMailboxes,
+                        dragHandleContentDescription = "Reorder mailbox",
+                        moveUpLabel = "Move up",
+                        moveDownLabel = "Move down",
+                        separatorStartInset = 48.dp
+                    ) { spec ->
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { onToggleSmartMailbox(spec.key) }
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            SfIcon(
+                                systemName = if (spec.enabled) "checkmark.circle.fill" else "circle",
+                                contentDescription = null,
+                                size = 21.dp,
+                                tint = if (spec.enabled) colors.accent else colors.tertiaryContent
+                            )
+                            SfIcon(
+                                systemName = spec.sfSymbol,
+                                contentDescription = null,
+                                size = 19.dp,
+                                tint = spec.tint
+                            )
+                            Text(
+                                text = spec.title,
+                                style = IosTypography.body,
+                                color = colors.content
+                            )
+                        }
+                    }
+                } else {
+                    val visibleSmarts = smartMailboxes.filter { it.enabled }
+                    GlasmioGroupedList {
+                        visibleSmarts.forEachIndexed { idx, spec ->
+                            val cnt = smartCount(spec.key)
+                            GlasmioListRow(
+                                title = spec.title,
+                                leading = {
+                                    SfIcon(spec.sfSymbol, null, size = 19.dp, tint = spec.tint)
+                                },
+                                detail = if (spec.key == "vip") null else cnt.takeIf { it > 0 }?.toString(),
+                                trailing = if (spec.key == "vip") {
+                                    {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            if (cnt > 0) {
+                                                Text(cnt.toString(), style = IosTypography.body, color = colors.secondaryContent)
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable(onClick = onOpenVipList),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                SfIcon("info.circle", "VIP List", size = 19.dp, tint = colors.accent)
+                                            }
+                                        }
+                                    }
+                                } else null,
+                                showTopSeparator = idx > 0,
+                                onClick = { onSelectMailbox(spec.title, spec.key) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (editMode) {
+                item(key = "add_account_row") {
                     GlasmioGroupedList {
                         GlasmioListRow(
-                            title = "All Inboxes",
-                            systemName = "tray.2",
-                            detail = allUnread.takeIf { it > 0 }?.toString(),
+                            title = "Add Account…",
+                            titleColor = colors.accent,
+                            systemName = "plus.circle.fill",
                             showTopSeparator = false,
-                            onClick = { onSelectMailbox("All Inboxes", "all_inboxes") }
-                        )
-                        GlasmioListRow(
-                            title = "Unread",
-                            systemName = "envelope.badge",
-                            detail = totalUnread.takeIf { it > 0 }?.toString(),
-                            onClick = { onSelectMailbox("Unread", "unread") }
-                        )
-                        GlasmioListRow(
-                            title = "Flagged",
-                            systemName = "flag.fill",
-                            detail = flaggedCount.takeIf { it > 0 }?.toString(),
-                            onClick = { onSelectMailbox("Flagged", "flagged") }
-                        )
-                        GlasmioListRow(
-                            title = "Attachments",
-                            systemName = "paperclip",
-                            detail = attachCount.takeIf { it > 0 }?.toString(),
-                            onClick = { onSelectMailbox("Attachments", "attachments") }
+                            onClick = onOpenAddAccount
                         )
                     }
                 }
@@ -170,7 +254,7 @@ fun MailboxesScreen(
                                     val count = messages.count {
                                         it.accountId == acc.id &&
                                             it.folderName.equals(folder, ignoreCase = true) &&
-                                            it.isUnread
+                                            (it.isUnread || folder.equals("Drafts", ignoreCase = true))
                                     }
                                     GlasmioListRow(
                                         title = folder,
@@ -182,7 +266,7 @@ fun MailboxesScreen(
                                 }
                             }
                         }
-                        GlasmioGroupedTableFooter(acc.email)
+                        GlasmioGroupedTableFooter("${acc.provider} · ${acc.email}")
                     }
                 }
             }
@@ -194,6 +278,7 @@ private fun folderSfSymbol(folder: String): String = when (folder.lowercase()) {
     "inbox" -> "tray"
     "sent" -> "paperplane"
     "drafts" -> "doc.text"
+    "junk" -> "xmark.circle.fill"
     "archive" -> "archivebox"
     "trash" -> "trash"
     else -> "folder"
