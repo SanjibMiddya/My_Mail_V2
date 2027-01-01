@@ -12,7 +12,7 @@ kotlin {
 
 android {
     namespace = "com.mail.my"
-    compileSdk = 37
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
 
     defaultConfig {
         applicationId = "com.mail.my"
