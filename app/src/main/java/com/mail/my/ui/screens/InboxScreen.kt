@@ -402,6 +402,26 @@ fun InboxScreen(
                                         menuOpen = false
                                         onMarkAllRead()
                                     },
+                                    LiquidMenuItemSpec(
+                                        icon = Icons.Rounded.FilterList,
+                                        label = "Quick View",
+                                        subItems = listOf(
+                                            LiquidMenuItemSpec(Icons.Rounded.Mail, "All Mail") {
+                                                menuOpen = false
+                                                activeCategory = MailCategory.ALL
+                                                unreadFilterOn = false
+                                            },
+                                            LiquidMenuItemSpec(Icons.Rounded.MarkEmailUnread, "Unread Only") {
+                                                menuOpen = false
+                                                unreadFilterOn = true
+                                            },
+                                            LiquidMenuItemSpec(Icons.Rounded.Person, "Primary") {
+                                                menuOpen = false
+                                                activeCategory = MailCategory.PRIMARY
+                                                unreadFilterOn = false
+                                            }
+                                        )
+                                    ),
                                     LiquidMenuItemSpec(Icons.Rounded.AutoAwesome, "Switch Theme") {
                                         menuOpen = false
                                         onToggleTheme()

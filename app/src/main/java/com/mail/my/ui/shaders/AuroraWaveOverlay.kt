@@ -735,7 +735,7 @@ fun Modifier.welcomeWaveRevealEffect(
             val oxDp = (originPx?.x ?: (wPx * 0.84f)) / density
             val oyDp = (originPx?.y ?: (hPx * 0.62f)) / density
             val maxR = WaveTimeline.maxCornerDistDp(oxDp, oyDp, wDp, hDp) + 120f
-            val moved = WaveTimeline.easeOutCubic(p)
+            val moved = WaveTimeline.smooth(0.0f, 1.0f, p)
             val radius = maxR * moved
             val energy = WaveTimeline.smooth(0f, 0.08f, p) * (1f - WaveTimeline.smooth(0.58f, 0.96f, p))
             val glow = WaveTimeline.smooth(0f, 0.06f, p) * (1f - WaveTimeline.smooth(0.62f, 0.98f, p))

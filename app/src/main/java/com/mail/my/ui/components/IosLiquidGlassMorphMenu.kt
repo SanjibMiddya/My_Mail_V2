@@ -300,7 +300,8 @@ fun computeMorphFrame(
     )
 
     val maxCorner = minOf(curWidth, curHeight) * 0.5f
-    val cornerRadiusPx = morphLerp(originRadiusPx, targetCornerRadiusPx, progress)
+    val cornerEase = ((progress - 0.25f) / 0.75f).coerceIn(0f, 1f)
+    val cornerRadiusPx = morphLerp(maxCorner, targetCornerRadiusPx, cornerEase)
         .coerceIn(0f, maxCorner)
 
     val cardAlpha = if (hasAnchor) {
@@ -310,7 +311,7 @@ fun computeMorphFrame(
     }
 
     val contentAlpha = computeMorphContentAlpha(progress = progress, isClosing = isClosing)
-    val contentScale = morphLerp(0.96f, 1.0f, progress.coerceIn(0f, 1f))
+    val contentScale = morphLerp(if (isClosing) 0.94f else 1.07f, 1.0f, progress.coerceIn(0f, 1f))
 
     val targetW = targetRect.width.coerceAtLeast(1f)
     val targetH = targetRect.height.coerceAtLeast(1f)
@@ -654,8 +655,8 @@ fun IosLiquidGlassMorphMenuHost(
             animProgress.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(
-                    dampingRatio = 0.86f,
-                    stiffness = 340f,
+                    dampingRatio = 0.56f,
+                    stiffness = 380f,
                     visibilityThreshold = 0.0005f
                 )
             )
@@ -849,20 +850,21 @@ fun IosLiquidGlassMorphMenuHost(
                     val cardSurfaceModifier = if (popupsStyle == GlassSurfaceStyle.SOLID) {
                         Modifier
                             .graphicsLayer {
-                                val p = animProgress.value.coerceIn(0f, 1f)
+                                val pRaw = animProgress.value.coerceIn(0f, 1.16f)
+                                val p = pRaw.coerceIn(0f, 1f)
                                 val cardAlpha = frameHolder.currentCardAlpha(p)
                                 val originRect = computeMorphOriginRect(frameHolder.anchorInHost, frameHolder.targetRect)
                                 val targetW = frameHolder.targetRect.width.coerceAtLeast(1f)
                                 val targetH = frameHolder.targetRect.height.coerceAtLeast(1f)
-                                val curW = morphLerp(originRect.width, targetW, p).coerceAtLeast(1f)
-                                val curH = morphLerp(originRect.height, targetH, p).coerceAtLeast(1f)
-                                val curCenterX = morphLerp(originRect.center.x, frameHolder.targetRect.center.x, p)
-                                val curCenterY = morphLerp(originRect.center.y, frameHolder.targetRect.center.y, p)
+                                val curW = morphLerp(originRect.width, targetW, pRaw).coerceAtLeast(1f)
+                                val curH = morphLerp(originRect.height, targetH, pRaw).coerceAtLeast(1f)
+                                val curCenterX = morphLerp(originRect.center.x, frameHolder.targetRect.center.x, pRaw)
+                                val curCenterY = morphLerp(originRect.center.y, frameHolder.targetRect.center.y, pRaw)
                                 transformOrigin = TransformOrigin.Center
                                 translationX = curCenterX - frameHolder.targetRect.center.x
                                 translationY = curCenterY - frameHolder.targetRect.center.y
-                                scaleX = (curW / targetW).coerceIn(0.01f, 1f)
-                                scaleY = (curH / targetH).coerceIn(0.01f, 1f)
+                                scaleX = (curW / targetW).coerceIn(0.01f, 1.12f)
+                                scaleY = (curH / targetH).coerceIn(0.01f, 1.16f)
                                 alpha = cardAlpha
                                 shape = RoundedCornerShape(frameHolder.currentLocalCornerRadiusPx(p))
                                 clip = true
@@ -874,19 +876,19 @@ fun IosLiquidGlassMorphMenuHost(
                     } else {
                         Modifier
                             .graphicsLayer {
-                                val p = animProgress.value.coerceIn(0f, 1f)
+                                val pRaw = animProgress.value.coerceIn(0f, 1.16f)
                                 val originRect = computeMorphOriginRect(frameHolder.anchorInHost, frameHolder.targetRect)
                                 val targetW = frameHolder.targetRect.width.coerceAtLeast(1f)
                                 val targetH = frameHolder.targetRect.height.coerceAtLeast(1f)
-                                val curW = morphLerp(originRect.width, targetW, p).coerceAtLeast(1f)
-                                val curH = morphLerp(originRect.height, targetH, p).coerceAtLeast(1f)
-                                val curCenterX = morphLerp(originRect.center.x, frameHolder.targetRect.center.x, p)
-                                val curCenterY = morphLerp(originRect.center.y, frameHolder.targetRect.center.y, p)
+                                val curW = morphLerp(originRect.width, targetW, pRaw).coerceAtLeast(1f)
+                                val curH = morphLerp(originRect.height, targetH, pRaw).coerceAtLeast(1f)
+                                val curCenterX = morphLerp(originRect.center.x, frameHolder.targetRect.center.x, pRaw)
+                                val curCenterY = morphLerp(originRect.center.y, frameHolder.targetRect.center.y, pRaw)
                                 transformOrigin = TransformOrigin.Center
                                 translationX = curCenterX - frameHolder.targetRect.center.x
                                 translationY = curCenterY - frameHolder.targetRect.center.y
-                                scaleX = (curW / targetW).coerceIn(0.01f, 1f)
-                                scaleY = (curH / targetH).coerceIn(0.01f, 1f)
+                                scaleX = (curW / targetW).coerceIn(0.01f, 1.12f)
+                                scaleY = (curH / targetH).coerceIn(0.01f, 1.16f)
                             }
                             .drawBackdrop(
                                 backdrop = backdrop,

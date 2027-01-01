@@ -135,11 +135,11 @@ fun WelcomeScreen(
     var sliderEndOriginPx by remember { mutableStateOf<Offset?>(null) }
 
     val dragX = remember { Animatable(0f) }
-    val pressSwell = remember { Animatable(0f) }     // 0..1 membrane & lens swell on hold/drag
+    val idleNudgeX = remember { Animatable(0f) }      // idle hint moves ONLY the > thumb, NEVER the page text!
+    val pressSwell = remember { Animatable(0f) }      // 0..1 membrane & lens swell on hold/drag
     val velocityStretch = remember { Animatable(0f) } // -1..1 liquid droplet stretch
     val collapseAnim = remember { Animatable(0f) }    // 0 = full track, 1 = collapsed circle at right end
     val confirmPop = remember { Animatable(0f) }      // gentle 1.12x checkmark scale pop
-    val confirmHoldGather = remember { Animatable(0f) }
 
     var phase by remember { mutableStateOf(SlidePhase.IDLE) }
     var hasTouched by remember { mutableStateOf(false) }
@@ -154,12 +154,8 @@ fun WelcomeScreen(
         delay(1350L)
         while (isActive && !hasTouched && phase == SlidePhase.IDLE) {
             val nudgePx = with(density) { 22.dp.toPx() }.coerceAtMost(maxDragPx * 0.25f)
-            launch {
-                pressSwell.animateTo(0.45f, spring(dampingRatio = 0.75f, stiffness = 360f))
-                pressSwell.animateTo(0f, spring(dampingRatio = 0.75f, stiffness = 280f))
-            }
-            dragX.animateTo(nudgePx, spring(dampingRatio = 0.72f, stiffness = 320f))
-            dragX.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 260f))
+            idleNudgeX.animateTo(nudgePx, spring(dampingRatio = 0.72f, stiffness = 320f))
+            idleNudgeX.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 260f))
             delay(4200L)
         }
     }
@@ -192,13 +188,13 @@ fun WelcomeScreen(
         label = "spinner_deg"
     )
 
-    // Whole-page gravity lean (`pullPage` + `glass-gather.ts`) toward slider right end!
-    val curvedPull = along.pow(1.35f)
-    val activeGather = (curvedPull * 1.15f + confirmHoldGather.value * 0.25f).coerceIn(0f, 1.42f)
-    val activeHaze = (curvedPull * 0.85f + confirmHoldGather.value * 0.22f).coerceIn(0f, 1.05f)
+    // Real-time whole-page gravity lean tracking your finger smoothly from 0% -> 100% (ZERO movement during idle nudge!)
+    val userAlong = if (hasTouched) along else 0f
+    val curvedPull = if (userAlong > 0.001f) userAlong.pow(0.80f) else 0f
+    val activeGather = (curvedPull * 1.25f).coerceIn(0f, 1.35f)
+    val activeHaze = (curvedPull * 0.82f).coerceIn(0f, 0.95f)
 
     val bg = if (isDark) Color(0xFF000000) else Color(0xFFFFFFFF)
-    val railColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
     val useGlass = glassConfig.buttonsAndPillsStyle != GlassSurfaceStyle.SOLID
 
     Box(modifier = Modifier.fillMaxSize().background(bg)) {
@@ -215,10 +211,6 @@ fun WelcomeScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Subtle architectural vertical hairline rails (`6884.mp4`)
-            Box(Modifier.align(Alignment.CenterStart).padding(start = 16.dp).width(0.75.dp).fillMaxSize().background(railColor))
-            Box(Modifier.align(Alignment.CenterEnd).padding(end = 16.dp).width(0.75.dp).fillMaxSize().background(railColor))
-
             // Centered Hero Copy (zero top/bottom preview clutter!)
             Column(
                 modifier = Modifier
@@ -272,7 +264,8 @@ fun WelcomeScreen(
             val fullW = trackWidthPx.coerceAtLeast(trackHPx + 1f)
             val leftInsetPx = (fullW - trackHPx) * collapse
             val curTrackW = (fullW - leftInsetPx).coerceAtLeast(trackHPx)
-            val thumbCenterX = thumbPadPx + dragX.value + thumbSizePx * 0.5f
+            val visualThumbX = dragX.value + (if (hasTouched) 0f else idleNudgeX.value)
+            val thumbCenterX = thumbPadPx + visualThumbX + thumbSizePx * 0.5f
 
             // Membrane bell amplitude (grows on press/drag + drag speed, flattens cleanly as track collapses)
             val speedBoost = 1f + 0.65f * abs(velocityStretch.value).coerceIn(0f, 1f)
@@ -336,7 +329,7 @@ fun WelcomeScreen(
                 }
 
                 // Shimmering "Slide to explore" label (clipped cleanly to the collapsing track!)
-                val labelFade = ((1f - along * 0.72f) * (1f - (collapse * 2.6f).coerceIn(0f, 1f))).coerceIn(0f, 1f)
+                val labelFade = ((1f - userAlong * 0.72f) * (1f - (collapse * 2.6f).coerceIn(0f, 1f))).coerceIn(0f, 1f)
                 if (labelFade > 0.015f) {
                     val baseText = colors.label.copy(alpha = if (isDark) 0.44f else 0.42f)
                     val peakText = colors.label.copy(alpha = if (isDark) 0.98f else 0.92f)
@@ -369,7 +362,7 @@ fun WelcomeScreen(
                                 .padding(start = 52.dp)
                                 .graphicsLayer {
                                     alpha = labelFade
-                                    translationX = along * 14f * density.density
+                                    translationX = userAlong * 14f * density.density
                                 }
                         )
                     }
@@ -447,7 +440,7 @@ fun WelcomeScreen(
             Box(
                 modifier = Modifier
                     .padding(start = thumbPad)
-                    .offset { IntOffset(dragX.value.roundToInt(), 0) }
+                    .offset { IntOffset(visualThumbX.roundToInt(), 0) }
                     .size(thumbSize)
                     .graphicsLayer {
                         scaleX = thumbSwellScale * (1f + vSt * 0.14f)
@@ -460,6 +453,7 @@ fun WelcomeScreen(
                             onDragStart = {
                                 hasTouched = true
                                 isDragging = true
+                                scope.launch { idleNudgeX.snapTo(0f) }
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             },
                             onHorizontalDrag = { _, delta ->
@@ -485,9 +479,6 @@ fun WelcomeScreen(
                                                 maxDragPx,
                                                 spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 460f)
                                             )
-                                        }
-                                        launch {
-                                            confirmHoldGather.animateTo(1f, tween(durationMillis = 300))
                                         }
                                         collapseAnim.animateTo(
                                             targetValue = 1f,

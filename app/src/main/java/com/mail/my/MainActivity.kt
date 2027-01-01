@@ -307,12 +307,16 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
         if (!revealingWelcome) {
             inboxOpen = true
             welcomeRevealOriginPx = origin
-            revealingWelcome = true
             scope.launch {
+                // Keep Inbox 100% stationary at translationX = 0f underneath (NEVER slides from right!)
+                navProgAnim.snapTo(1f)
+                readerProgAnim.snapTo(0f)
+                openMessageId = null
+                revealingWelcome = true
                 welcomeRevealAnim.snapTo(0f)
                 welcomeRevealAnim.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(durationMillis = 1220, easing = LinearEasing)
+                    animationSpec = tween(durationMillis = 1350, easing = LinearEasing)
                 )
                 showWelcome = false
                 revealingWelcome = false
@@ -334,7 +338,10 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
     val readerProgAnim = remember { Animatable(if (openMessage != null) 1f else 0f) }
 
     LaunchedEffect(inboxOpen) {
-        navProgAnim.animateTo(if (inboxOpen) 1f else 0f, navSpring)
+        val target = if (inboxOpen) 1f else 0f
+        if (kotlin.math.abs(navProgAnim.value - target) > 0.002f) {
+            navProgAnim.animateTo(target, navSpring)
+        }
     }
     LaunchedEffect(openMessage != null) {
         readerProgAnim.animateTo(if (openMessage != null) 1f else 0f, navSpring)
