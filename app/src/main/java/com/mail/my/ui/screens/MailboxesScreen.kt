@@ -57,6 +57,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import com.mail.my.ui.components.LiquidThrowMenuOverlay
 import com.mail.my.ui.components.GlassCounter
 import com.mail.my.data.model.MailAccount
 import com.mail.my.data.model.MailItem
@@ -92,7 +99,9 @@ fun MailboxesScreen(
     val listState = rememberLazyListState()
     var editMode by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
-    val menuAnchor = rememberIosMorphMenuAnchor()
+    var menuOverlayActive by remember { mutableStateOf(false) }
+    var menuAnchorRect by remember { mutableStateOf<Rect?>(null) }
+    var screenRootOffset by remember { mutableStateOf(Offset.Zero) }
     val collapsedAccs = remember { mutableStateMapOf<String, Boolean>() }
 
     val showInlineTitle by remember {
@@ -106,7 +115,12 @@ fun MailboxesScreen(
     val flaggedCount = messages.count { it.isFlagged }
     val attCount = messages.count { it.hasAttachments }
 
-    Box(modifier = Modifier.fillMaxSize().background(groupedBg)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(groupedBg)
+            .onGloballyPositioned { screenRootOffset = it.positionInWindow() }
+    ) {
         // Sibling 1: Scrollable Mailboxes list captured for Backdrop & Haze
         LazyColumn(
             state = listState,
@@ -285,40 +299,19 @@ fun MailboxesScreen(
                     iconTint = colors.label
                 )
 
-                Box {
-                    IosLiquidGlassCircleButton(
-                        icon = Icons.Rounded.MoreHoriz,
-                        contentDescription = "More",
-                        onClick = { menuOpen = true },
-                        modifier = Modifier.morphMenuAnchor(menuAnchor),
-                        backdrop = listBackdrop,
-                        hazeState = screenHaze,
-                        size = 40.dp,
-                        iconSize = 21.dp,
-                        iconTint = colors.label
-                    )
-
-                    IosLiquidGlassMorphMenu(
-                        expanded = menuOpen,
-                        onDismissRequest = { menuOpen = false },
-                        anchor = menuAnchor,
-                        anchorCornerRadiusDp = 20.dp,
-                        targetCornerRadiusDp = 22.dp,
-                        horizontalAlignment = MorphMenuAlignment.End
-                    ) { _ ->
-                        LiquidMenuColumn(
-                            width = 214.dp,
-                            items = listOf(
-                                LiquidMenuItemSpec(Icons.Rounded.Settings, "Settings") {
-                                    menuOpen = false; onOpenSettings()
-                                },
-                                LiquidMenuItemSpec(Icons.Rounded.Star, "Replay Welcome") {
-                                    menuOpen = false; onReplayWelcome()
-                                }
-                            )
-                        )
-                    }
-                }
+                IosLiquidGlassCircleButton(
+                    icon = Icons.Rounded.MoreHoriz,
+                    contentDescription = "More",
+                    onClick = { menuOpen = true },
+                    modifier = Modifier
+                        .onGloballyPositioned { menuAnchorRect = it.boundsInWindow() }
+                        .graphicsLayer { alpha = if (menuOpen || menuOverlayActive) 0f else 1f },
+                    backdrop = listBackdrop,
+                    hazeState = screenHaze,
+                    size = 40.dp,
+                    iconSize = 21.dp,
+                    iconTint = colors.label
+                )
             }
         }
 
@@ -346,6 +339,29 @@ fun MailboxesScreen(
                 size = 46.dp,
                 iconSize = 21.dp,
                 iconTint = colors.label
+            )
+        }
+
+        // True `8715.mp4` Two-Spring Liquid Throw Menu Overlay for Mailboxes •••
+        LiquidThrowMenuOverlay(
+            expanded = menuOpen,
+            anchorRectInRoot = menuAnchorRect,
+            rootOffsetInWindow = screenRootOffset,
+            backdrop = listBackdrop,
+            onDismiss = { menuOpen = false },
+            onOverlayActiveChange = { menuOverlayActive = it },
+            menuWidth = 214.dp
+        ) {
+            LiquidMenuColumn(
+                width = 214.dp,
+                items = listOf(
+                    LiquidMenuItemSpec(Icons.Rounded.Settings, "Settings") {
+                        menuOpen = false; onOpenSettings()
+                    },
+                    LiquidMenuItemSpec(Icons.Rounded.Star, "Replay Welcome") {
+                        menuOpen = false; onReplayWelcome()
+                    }
+                )
             )
         }
     }

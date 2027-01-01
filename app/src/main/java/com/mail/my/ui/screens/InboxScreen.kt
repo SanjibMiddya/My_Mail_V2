@@ -95,6 +95,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import com.mail.my.ui.shaders.rememberSearchMetaballState
+import com.mail.my.ui.shaders.liquidMetaballSearchEffect
+import com.mail.my.ui.components.LiquidThrowMenuOverlay
 import com.mail.my.ui.components.LiveAmbientGlassCard
 import com.mail.my.ui.components.GlassMailSearchDock
 import com.mail.my.data.model.MailCategory
@@ -149,7 +158,10 @@ fun InboxScreen(
     var selectMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
     var menuOpen by remember { mutableStateOf(false) }
-    val menuAnchor = rememberIosMorphMenuAnchor()
+    var menuOverlayActive by remember { mutableStateOf(false) }
+    var menuAnchorRect by remember { mutableStateOf<Rect?>(null) }
+    var screenRootOffset by remember { mutableStateOf(Offset.Zero) }
+    val searchMetaballState = rememberSearchMetaballState()
 
     var isRefreshing by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
@@ -192,8 +204,23 @@ fun InboxScreen(
     val priorityItems = remember(messages) { messages.filter { it.isPriority && !it.prioritySummary.isNullOrBlank() } }
     val bg = if (colors.isDark) Color(0xFF000000) else Color(0xFFFFFFFF)
 
-    Box(modifier = Modifier.fillMaxSize().background(bg)) {
-        // Sibling 1: Scrollable Inbox list captured into listBackdrop & screenHaze
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bg)
+            .onGloballyPositioned { coords ->
+                val pos = coords.positionInWindow()
+                screenRootOffset = pos
+                searchMetaballState.rootOffsetInWindow = pos
+            }
+    ) {
+        // Sibling 1: Live Inbox List + Progressive Blurs wrapped in GPU AGSL `smin` Metaball Search Engine!
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .liquidMetaballSearchEffect(state = searchMetaballState, isDark = colors.isDark)
+        ) {
+        // Scrollable Inbox list captured into listBackdrop & screenHaze
         IosPullToRefreshBox(
             isRefreshing = isRefreshing,
             onRefresh = {
@@ -295,11 +322,12 @@ fun InboxScreen(
             }
         }
 
-        // Sibling 2: Progressive Edge Blurs + Floating Liquid Glass Chrome (OUTSIDE layerBackdrop!)
         if (glassConfig.needsScreenHazeSource) {
             IosProgressiveStatusBarBlur(hazeState = screenHaze, modifier = Modifier.align(Alignment.TopCenter))
             IosProgressiveBottomBlur(hazeState = screenHaze, modifier = Modifier.align(Alignment.BottomCenter))
         }
+        }
+        // Sibling 2: Floating Liquid Glass Chrome + Foreground Search Content (OUTSIDE metaball & backdrop!)
 
         Row(
             modifier = Modifier
@@ -367,73 +395,19 @@ fun InboxScreen(
                 }
 
                 if (!searchOpen) {
-                    Box {
-                        IosLiquidGlassCircleButton(
-                            icon = Icons.Rounded.MoreHoriz,
-                            contentDescription = "More options",
-                            onClick = { menuOpen = true },
-                            modifier = Modifier.morphMenuAnchor(menuAnchor),
-                            backdrop = listBackdrop,
-                            hazeState = screenHaze,
-                            size = 40.dp,
-                            iconSize = 21.dp,
-                            iconTint = colors.label
-                        )
-
-                        IosLiquidGlassMorphMenu(
-                            expanded = menuOpen,
-                            onDismissRequest = { menuOpen = false },
-                            anchor = menuAnchor,
-                            anchorCornerRadiusDp = 20.dp,
-                            targetCornerRadiusDp = 22.dp,
-                            horizontalAlignment = MorphMenuAlignment.End
-                        ) { _ ->
-                            LiquidMenuColumn(
-                                items = listOf(
-                                    LiquidMenuItemSpec(Icons.Rounded.Refresh, "Sync Mail Now") {
-                                        menuOpen = false
-                                        scope.launch {
-                                            isRefreshing = true
-                                            delay(800)
-                                            isRefreshing = false
-                                        }
-                                    },
-                                    LiquidMenuItemSpec(Icons.Rounded.MarkEmailRead, "Mark All as Read") {
-                                        menuOpen = false
-                                        onMarkAllRead()
-                                    },
-                                    LiquidMenuItemSpec(
-                                        icon = Icons.Rounded.FilterList,
-                                        label = "Quick View",
-                                        subItems = listOf(
-                                            LiquidMenuItemSpec(Icons.Rounded.Mail, "All Mail") {
-                                                menuOpen = false
-                                                activeCategory = MailCategory.ALL
-                                                unreadFilterOn = false
-                                            },
-                                            LiquidMenuItemSpec(Icons.Rounded.MarkEmailUnread, "Unread Only") {
-                                                menuOpen = false
-                                                unreadFilterOn = true
-                                            },
-                                            LiquidMenuItemSpec(Icons.Rounded.Person, "Primary") {
-                                                menuOpen = false
-                                                activeCategory = MailCategory.PRIMARY
-                                                unreadFilterOn = false
-                                            }
-                                        )
-                                    ),
-                                    LiquidMenuItemSpec(Icons.Rounded.AutoAwesome, "Switch Theme") {
-                                        menuOpen = false
-                                        onToggleTheme()
-                                    },
-                                    LiquidMenuItemSpec(Icons.Rounded.Settings, "Settings", dividerBefore = true) {
-                                        menuOpen = false
-                                        onOpenSettings()
-                                    }
-                                )
-                            )
-                        }
-                    }
+                    IosLiquidGlassCircleButton(
+                        icon = Icons.Rounded.MoreHoriz,
+                        contentDescription = "More options",
+                        onClick = { menuOpen = true },
+                        modifier = Modifier
+                            .onGloballyPositioned { coords -> menuAnchorRect = coords.boundsInWindow() }
+                            .graphicsLayer { alpha = if (menuOpen || menuOverlayActive) 0f else 1f },
+                        backdrop = listBackdrop,
+                        hazeState = screenHaze,
+                        size = 40.dp,
+                        iconSize = 21.dp,
+                        iconTint = colors.label
+                    )
                 }
             }
         }
@@ -500,6 +474,7 @@ fun InboxScreen(
                     activeSearchField = activeSearchField,
                     results = displayed,
                     unreadFilterOn = unreadFilterOn,
+                    metaballState = searchMetaballState,
                     backdrop = listBackdrop,
                     hazeState = screenHaze,
                     onToggleUnreadFilter = { unreadFilterOn = !unreadFilterOn },
@@ -520,6 +495,61 @@ fun InboxScreen(
                     onCompose = onCompose
                 )
             }
+        }
+
+        // Sibling 3: True `8715.mp4` Two-Spring Liquid Throw Menu Overlay (ZERO ••• ghost!)
+        LiquidThrowMenuOverlay(
+            expanded = menuOpen,
+            anchorRectInRoot = menuAnchorRect,
+            rootOffsetInWindow = screenRootOffset,
+            backdrop = listBackdrop,
+            onDismiss = { menuOpen = false },
+            onOverlayActiveChange = { menuOverlayActive = it }
+        ) {
+            LiquidMenuColumn(
+                items = listOf(
+                    LiquidMenuItemSpec(Icons.Rounded.Refresh, "Sync Mail Now") {
+                        menuOpen = false
+                        scope.launch {
+                            isRefreshing = true
+                            delay(800)
+                            isRefreshing = false
+                        }
+                    },
+                    LiquidMenuItemSpec(Icons.Rounded.MarkEmailRead, "Mark All as Read") {
+                        menuOpen = false
+                        onMarkAllRead()
+                    },
+                    LiquidMenuItemSpec(
+                        icon = Icons.Rounded.FilterList,
+                        label = "Quick View",
+                        subItems = listOf(
+                            LiquidMenuItemSpec(Icons.Rounded.Mail, "All Mail") {
+                                menuOpen = false
+                                activeCategory = MailCategory.ALL
+                                unreadFilterOn = false
+                            },
+                            LiquidMenuItemSpec(Icons.Rounded.MarkEmailUnread, "Unread Only") {
+                                menuOpen = false
+                                unreadFilterOn = true
+                            },
+                            LiquidMenuItemSpec(Icons.Rounded.Person, "Primary") {
+                                menuOpen = false
+                                activeCategory = MailCategory.PRIMARY
+                                unreadFilterOn = false
+                            }
+                        )
+                    ),
+                    LiquidMenuItemSpec(Icons.Rounded.AutoAwesome, "Switch Theme") {
+                        menuOpen = false
+                        onToggleTheme()
+                    },
+                    LiquidMenuItemSpec(Icons.Rounded.Settings, "Settings", dividerBefore = true) {
+                        menuOpen = false
+                        onOpenSettings()
+                    }
+                )
+            )
         }
     }
 }

@@ -81,6 +81,7 @@ import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.highlight.HighlightStyle
 import com.kyant.backdrop.shadow.Shadow
+import androidx.compose.animation.core.FastOutSlowInEasing
 import com.mail.my.data.settings.GlassSurfaceStyle
 import com.mail.my.ui.shaders.pageGatherLeanEffect
 import com.mail.my.ui.theme.IosFontFamily
@@ -140,6 +141,7 @@ fun WelcomeScreen(
     val velocityStretch = remember { Animatable(0f) } // -1..1 liquid droplet stretch
     val collapseAnim = remember { Animatable(0f) }    // 0 = full track, 1 = collapsed circle at right end
     val confirmPop = remember { Animatable(0f) }      // gentle 1.12x checkmark scale pop
+    val confirmGatherAnim = remember { Animatable(0f) } // ONLY leans page AFTER blue checkmark confirm!
 
     var phase by remember { mutableStateOf(SlidePhase.IDLE) }
     var hasTouched by remember { mutableStateOf(false) }
@@ -188,11 +190,10 @@ fun WelcomeScreen(
         label = "spinner_deg"
     )
 
-    // Real-time whole-page gravity lean tracking your finger smoothly from 0% -> 100% (ZERO movement during idle nudge!)
+    // Exact `6884.mp4` 00:05-00:09.5 rule: ZERO text lean while idle/dragging/Opening; leans ONLY after confirm!
     val userAlong = if (hasTouched) along else 0f
-    val curvedPull = if (userAlong > 0.001f) userAlong.pow(0.80f) else 0f
-    val activeGather = (curvedPull * 1.25f).coerceIn(0f, 1.35f)
-    val activeHaze = (curvedPull * 0.82f).coerceIn(0f, 0.95f)
+    val activeGather = confirmGatherAnim.value.coerceIn(0f, 1.40f)
+    val activeHaze = (confirmGatherAnim.value * 0.72f).coerceIn(0f, 0.98f)
 
     val bg = if (isDark) Color(0xFF000000) else Color(0xFFFFFFFF)
     val useGlass = glassConfig.buttonsAndPillsStyle != GlassSurfaceStyle.SOLID
@@ -486,14 +487,18 @@ fun WelcomeScreen(
                                         )
                                         delay(420L)
 
-                                        // 2. Morph white spinner -> vibrant Apple Blue `#0A84FF` + white `✓` + gentle pop!
+                                        // 2. Morph white spinner -> vibrant Apple Blue `#0A84FF` + white `✓` + POST-CONFIRM gravity lean (`6884.mp4` 00:07.5-00:09.5!)
                                         phase = SlidePhase.SUCCESS
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         launch {
                                             confirmPop.animateTo(1f, spring(dampingRatio = 0.60f, stiffness = 440f))
                                             confirmPop.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 360f))
                                         }
-                                        delay(380L)
+                                        confirmGatherAnim.animateTo(
+                                            targetValue = 1.32f,
+                                            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
+                                        )
+                                        delay(420L)
 
                                         // 3. Fire true dark-core indigo/blue circular Wave Reveal directly from blue checkmark!
                                         val origin = sliderEndOriginPx ?: Offset(860f, 1400f)

@@ -163,14 +163,17 @@ half4 main(float2 fragCoord) {
   float wobble = 9.5 * (0.62 * sin(2.0 * angle + time * 1.5) + 0.38 * sin(3.0 * angle - time * 1.9 + 1.4));
   float d = (len - radius) + wobble * energy;
 
-  // Smooth circular reveal mask: 0 inside (live Inbox shines through), 1 outside (Welcome remains)
-  float welcomeMask = smoothstep(-28.0, 22.0, d);
+  // Authentic `6884.mp4` 00:09.8-00:10.7 Dark-Core Starry Wave Reveal:
+  // Ahead (d > 22): Welcome bends; Middle band (-96..22): deep midnight-indigo core + cobalt-violet crest;
+  // Behind (d < -96): 0.0 transparent revealing the 100% stationary live Inbox cleanly!
+  float welcomeMask = smoothstep(-16.0, 24.0, d);
+  float darkCoreA = (1.0 - smoothstep(-26.0, 12.0, d)) * smoothstep(-125.0, -34.0, d) * glow * (isLight > 0.5 ? 0.48 : 0.86);
 
-  // Sleek deep indigo/cobalt-blue luminous ring (NEVER harsh opaque pink/yellow!)
+  // Luminous deep cobalt-indigo-violet wave crest hugging the outer rim of the dark core
   float ringA = 0.0;
-  if (glow > 0.005 && d < 78.0 && d > -95.0) {
-    float k = d / (d >= 0.0 ? 48.0 : 62.0);
-    ringA = exp(-k * k) * glow * (isLight > 0.5 ? 0.55 : 0.72);
+  if (glow > 0.005 && d < 78.0 && d > -110.0) {
+    float k = d / (d >= 0.0 ? 42.0 : 58.0);
+    ringA = exp(-k * k) * glow * (isLight > 0.5 ? 0.60 : 0.82);
   }
 
   // Tight subtle edge rim kiss after the wave passes (matching 6884.mp4 00:10.500)
@@ -184,7 +187,7 @@ half4 main(float2 fragCoord) {
     edgeRimA = exp(-ek * ek) * passed * rimFade * (isLight > 0.5 ? 0.40 : 0.62);
   }
 
-  if (welcomeMask <= 0.002 && ringA <= 0.003 && edgeRimA <= 0.003) {
+  if (welcomeMask <= 0.002 && darkCoreA <= 0.003 && ringA <= 0.003 && edgeRimA <= 0.003) {
     return half4(0.0);
   }
 
@@ -206,9 +209,12 @@ half4 main(float2 fragCoord) {
   float coreSheen = exp(-coreK * coreK) * (isLight > 0.5 ? 0.15 : 0.34);
   waveCol = clamp(mix(waveCol, float3(0.86, 0.92, 1.0), coreSheen), 0.0, 1.0);
 
-  float over = clamp(1.0 - (1.0 - ringA) * (1.0 - edgeRimA), 0.0, 1.0);
-  float outA = clamp(1.0 - (1.0 - welcomeMask) * (1.0 - over), 0.0, 1.0);
-  float3 premulRgb = welcomeCol * welcomeMask * (1.0 - over) + waveCol * over;
+  float3 coreCol = isLight > 0.5 ? float3(0.14, 0.17, 0.34) : float3(0.024, 0.038, 0.105);
+  float glowOver = clamp(1.0 - (1.0 - ringA) * (1.0 - edgeRimA), 0.0, 1.0);
+  float baseA = clamp(1.0 - (1.0 - welcomeMask) * (1.0 - darkCoreA), 0.0, 1.0);
+  float3 basePremul = welcomeCol * welcomeMask + coreCol * darkCoreA * (1.0 - welcomeMask);
+  float outA = clamp(1.0 - (1.0 - baseA) * (1.0 - glowOver), 0.0, 1.0);
+  float3 premulRgb = basePremul * (1.0 - glowOver) + waveCol * glowOver;
   return half4(half3(premulRgb), half(outA));
 }
 """
