@@ -65,7 +65,17 @@ import com.mail.my.data.model.DraftSnapshot
 import com.mail.my.data.model.MailAccount
 import com.mail.my.ui.components.DocumentPreviewRequest
 import com.mail.my.ui.components.Ios27DocumentPickerSheet
+import com.mail.my.data.ai.SmartMailIntelligence
+import com.mail.my.data.ai.WritingToolTone
 import com.mail.my.ui.components.Ios27PhotoPickerSheet
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.text.TextRange
+import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.glass.trackBackdropPosition
+import io.github.neoruaa.glasmio.ui.GlasmioCalendarView
+import java.time.format.DateTimeFormatter
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.systemGray5
@@ -126,6 +136,8 @@ fun ComposeSheet(
 
     var notifyMe by remember { mutableStateOf(false) }
     var showFormatBar by remember { mutableStateOf(false) }
+    var showAiWritingBar by remember { mutableStateOf(false) }
+    var expandedSchedulePicker by remember { mutableIntStateOf(0) } // 0=none, 1=date, 2=time
     var isBold by remember { mutableStateOf(false) }
     var isItalic by remember { mutableStateOf(false) }
     var isUnderline by remember { mutableStateOf(false) }
@@ -150,6 +162,8 @@ fun ComposeSheet(
             attachments.clear()
             initialDraft?.attachments?.let { attachments.addAll(it) }
             showFormatBar = false
+            showAiWritingBar = false
+            expandedSchedulePicker = 0
             sendLater = false
             notifyMe = false
             scheduleAt = LocalDateTime.now().plusHours(2).withSecond(0).withNano(0)
@@ -211,19 +225,28 @@ fun ComposeSheet(
         }
     ) {
         val sheetPadding = LocalGlasmioSheetContentPadding.current
-        val sheetBackdrop = LocalGlassBackdrop.current
+        val composeBodyBackdrop = rememberLayerBackdrop()
+        val sheetSurfaceBg = colors.groupedBackground
 
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            GlasmioSheetCardList(
-                modifier = Modifier.fillMaxWidth(),
-                state = listState,
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = sheetPadding.calculateTopPadding() + 8.dp,
-                    bottom = sheetPadding.calculateBottomPadding() + (if (showFormatBar) 186.dp else 94.dp)
-                )
+            // Dedicated Compose backdrop source -> floating pills & nested pickers sample THIS sheet, NEVER the Inbox behind!
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(sheetSurfaceBg)
+                    .layerBackdrop(composeBodyBackdrop)
+                    .trackBackdropPosition(composeBodyBackdrop)
             ) {
+                GlasmioSheetCardList(
+                    modifier = Modifier.fillMaxWidth(),
+                    state = listState,
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = sheetPadding.calculateTopPadding() + 8.dp,
+                        bottom = sheetPadding.calculateBottomPadding() + (if (showFormatBar || showAiWritingBar) 196.dp else 96.dp)
+                    )
+                ) {
                 item(key = "compose_headers") {
                     GlasmioGroupedList {
                         if (fromAcc != null && accounts.size > 1) {
@@ -288,7 +311,7 @@ fun ComposeSheet(
                                         .background(colors.elevatedBackground)
                                         .border(0.75.dp, colors.separator, ContinuousRoundedRectangle(14.dp))
                                         .clickable {
-                                            onPreviewAttachment(DocumentPreviewRequest(att.name, att.sizeLabel, att.uriString))
+                                            onPreviewAttachment(DocumentPreviewRequest(att.name, att.sizeLabel, att.uriString, isOwnAttachment = true))
                                         }
                                         .padding(horizontal = 11.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -314,25 +337,83 @@ fun ComposeSheet(
 
                 if (sendLater) {
                     item(key = "compose_schedule") {
+                        val dateLabel = remember(scheduleAt) {
+                            scheduleAt.format(DateTimeFormatter.ofPattern("d MMM yyyy"))
+                        }
+                        val timeLabel = remember(scheduleAt) {
+                            scheduleAt.format(DateTimeFormatter.ofPattern("h:mm a"))
+                        }
                         GlasmioGroupedList {
                             GlasmioSwitchPreference(
                                 title = { Text("Send Later") },
                                 icon = { SfIcon("clock.fill", null, tint = colors.accent) },
                                 checked = sendLater,
-                                onCheckedChange = { sendLater = it },
+                                onCheckedChange = {
+                                    sendLater = it
+                                    if (!it) expandedSchedulePicker = 0
+                                },
                                 showTopSeparator = false
                             )
                             GlasmioListRow(
                                 title = "Schedule",
+                                showDisclosure = false,
                                 trailing = {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(ContinuousRoundedRectangle(10.dp))
+                                                .background(if (expandedSchedulePicker == 1) colors.accent.copy(alpha = 0.20f) else colors.systemGray5)
+                                                .clickable { expandedSchedulePicker = if (expandedSchedulePicker == 1) 0 else 1 }
+                                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = dateLabel,
+                                                style = IosTypography.subheadline,
+                                                fontWeight = FontWeight.Medium,
+                                                color = if (expandedSchedulePicker == 1) colors.accent else colors.content
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(ContinuousRoundedRectangle(10.dp))
+                                                .background(if (expandedSchedulePicker == 2) colors.accent.copy(alpha = 0.20f) else colors.systemGray5)
+                                                .clickable { expandedSchedulePicker = if (expandedSchedulePicker == 2) 0 else 2 }
+                                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = timeLabel,
+                                                style = IosTypography.subheadline,
+                                                fontWeight = FontWeight.Medium,
+                                                color = if (expandedSchedulePicker == 2) colors.accent else colors.content
+                                            )
+                                        }
+                                    }
+                                }
+                            )
+                            AnimatedVisibility(visible = expandedSchedulePicker == 1) {
+                                // Fixed height prevents 5-week vs 6-week jump on month change (Flaw #4)!
+                                Box(Modifier.fillMaxWidth().heightIn(min = 342.dp)) {
+                                    GlasmioCalendarView(
+                                        date = scheduleAt.toLocalDate(),
+                                        onDateChange = { newDate ->
+                                            scheduleAt = newDate.atTime(scheduleAt.toLocalTime())
+                                        },
+                                        modifier = Modifier.fillMaxWidth().padding(10.dp)
+                                    )
+                                }
+                            }
+                            AnimatedVisibility(visible = expandedSchedulePicker == 2) {
+                                // Compact inline wheel below the row -> NEVER covers the timestamp pills (Flaw #5)!
+                                Box(Modifier.fillMaxWidth().height(176.dp).padding(horizontal = 12.dp, vertical = 4.dp)) {
                                     GlasmioDatePicker(
                                         date = scheduleAt,
                                         onDateChange = { scheduleAt = it },
-                                        mode = GlasmioDatePickerMode.DateAndTime,
-                                        style = GlasmioDatePickerStyle.Compact
+                                        mode = GlasmioDatePickerMode.Time,
+                                        style = GlasmioDatePickerStyle.Wheels,
+                                        modifier = Modifier.fillMaxWidth()
                                     )
                                 }
-                            )
+                            }
                         }
                     }
                 }
@@ -370,7 +451,10 @@ fun ComposeSheet(
                 }
             }
 
-            // Floating iOS 27 Liquid Glass Bottom Utility Capsule (fixes Flaw #6!)
+            }
+
+            // Floating iOS 27 Liquid Glass Bottom Utility Capsule sampling `composeBodyBackdrop` (NEVER Inbox — Flaw #2!)
+            CompositionLocalProvider(LocalGlassBackdrop provides composeBodyBackdrop) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -382,9 +466,54 @@ fun ComposeSheet(
                     ),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // AI Writing Tools Bar (Feature #11!)
+                AnimatedVisibility(visible = showAiWritingBar) {
+                    GlassSurface(
+                        backdrop = composeBodyBackdrop,
+                        shape = ContinuousRoundedRectangle(22.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                SfIcon("wand.and.stars", null, size = 15.dp, tint = Color(0xFFBF5AF2))
+                                Text("AI Writing Tools", style = IosTypography.subheadline, fontWeight = FontWeight.SemiBold, color = LocalContentColor.current)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                WritingToolTone.entries.forEach { tone ->
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(colors.accent.copy(alpha = 0.16f))
+                                            .clickable {
+                                                val rewritten = SmartMailIntelligence.applyWritingTool(bodyField.text, tone)
+                                                bodyField = TextFieldValue(rewritten, selection = TextRange(rewritten.length))
+                                                showAiWritingBar = false
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        SfIcon(tone.sfSymbol, null, size = 13.dp, tint = colors.accent)
+                                        Text(tone.label, style = IosTypography.footnote, fontWeight = FontWeight.SemiBold, color = colors.accent)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 AnimatedVisibility(visible = showFormatBar) {
                     GlassSurface(
-                        backdrop = sheetBackdrop,
+                        backdrop = composeBodyBackdrop,
                         shape = ContinuousRoundedRectangle(22.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -447,7 +576,7 @@ fun ComposeSheet(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     GlassSurface(
-                        backdrop = sheetBackdrop,
+                        backdrop = composeBodyBackdrop,
                         shape = Capsule(),
                         nativeNavigationFlex = true,
                         modifier = Modifier.height(48.dp)
@@ -457,7 +586,14 @@ fun ComposeSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            ComposePillIcon("textformat", showFormatBar) { showFormatBar = !showFormatBar }
+                            ComposePillIcon("wand.and.stars", showAiWritingBar) {
+                                showAiWritingBar = !showAiWritingBar
+                                if (showAiWritingBar) showFormatBar = false
+                            }
+                            ComposePillIcon("textformat", showFormatBar) {
+                                showFormatBar = !showFormatBar
+                                if (showFormatBar) showAiWritingBar = false
+                            }
                             ComposePillIcon("photo.on.rectangle", false) { showPhotoPicker = true }
                             ComposePillIcon("paperclip", false) { showDocPicker = true }
                             ComposePillIcon("clock", sendLater) { sendLater = !sendLater }
@@ -466,7 +602,7 @@ fun ComposeSheet(
 
                     if (hasContent) {
                         GlassSurface(
-                            backdrop = sheetBackdrop,
+                            backdrop = composeBodyBackdrop,
                             shape = Capsule(),
                             nativeNavigationFlex = true,
                             onClick = { onMinimizeDraft(snapshot()) },
@@ -489,30 +625,31 @@ fun ComposeSheet(
                     }
                 }
             }
-        }
-    }
+            }
 
-    // Native 3D Medium->Large iOS 27 Photo Library Sheet
-    Ios27PhotoPickerSheet(
-        visible = showPhotoPicker,
-        onDismiss = { showPhotoPicker = false },
-        onAttachPhotos = { picked -> attachments.addAll(picked) }
-    )
+            // Nested sheets hosted INSIDE Compose with `composeBodyBackdrop` so their Liquid Glass reflects Compose (NEVER Inbox!)
+            CompositionLocalProvider(
+                LocalGlassBackdrop provides composeBodyBackdrop,
+                LocalBlurBackdrop provides composeBodyBackdrop
+            ) {
+                Ios27PhotoPickerSheet(
+                    visible = showPhotoPicker,
+                    onDismiss = { showPhotoPicker = false },
+                    onAttachPhotos = { picked -> attachments.addAll(picked) }
+                )
 
-    // Native 3D Medium->Large iOS 27 Documents / Files Sheet
-    Ios27DocumentPickerSheet(
-        visible = showDocPicker,
-        onDismiss = { showDocPicker = false },
-        onAttachDocument = { doc -> attachments.add(doc) }
-    )
+                Ios27DocumentPickerSheet(
+                    visible = showDocPicker,
+                    onDismiss = { showDocPicker = false },
+                    onAttachDocument = { doc -> attachments.add(doc) }
+                )
 
-    // Native Compact Fit-Content Action Sheet for `Delete Draft | Save Draft | Cancel` (`4323.jpg`!)
-    GlasmioBottomSheet(
-        visible = showDiscardActionSheet,
-        fitContent = true,
-        onDismissRequest = { showDiscardActionSheet = false },
-        title = "Draft"
-    ) {
+                GlasmioBottomSheet(
+                    visible = showDiscardActionSheet,
+                    fitContent = true,
+                    onDismissRequest = { showDiscardActionSheet = false },
+                    title = "Draft"
+                ) {
         GlasmioActionSheetContent(
             title = headerTitle,
             message = "Save this draft to continue later or delete it."
@@ -543,6 +680,9 @@ fun ComposeSheet(
                     showDisclosure = false,
                     onClick = { showDiscardActionSheet = false }
                 )
+            }
+        }
+    }
             }
         }
     }

@@ -33,7 +33,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,7 +54,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.capsule.ContinuousRoundedRectangle
+import com.mail.my.data.ai.AiEmailSummary
+import com.mail.my.data.ai.SmartMailIntelligence
 import com.mail.my.data.model.InboxViewMode
+import com.mail.my.data.model.LiveUpdateKind
 import com.mail.my.data.model.MailCategory
 import com.mail.my.data.model.MailFilterConfig
 import com.mail.my.data.model.MailItem
@@ -100,8 +103,9 @@ fun InboxScreen(
     headerPadding: PaddingValues,
     bottomPadding: Dp,
     onBindPageScroll: (ScrollableState?) -> Unit,
-    onCollapseChanged: (Float) -> Unit,
+    onBindCollapseState: (State<Float>) -> Unit,
     onOpenMessage: (MailItem) -> Unit,
+    onAvatarClick: (MailItem) -> Unit,
     onReplyMessage: (MailItem) -> Unit,
     onToggleRead: (String) -> Unit,
     onToggleFlag: (String) -> Unit,
@@ -110,7 +114,8 @@ fun InboxScreen(
     onQuickRemind: (MailItem, String) -> Unit,
     onOpenCustomRemind: (MailItem) -> Unit,
     onOpenCategorizeSender: (MailItem) -> Unit,
-    onPinOtpLiveUpdate: (MailItem) -> Unit
+    onCopyOtp: (String) -> Unit,
+    onPinLiveUpdate: (MailItem) -> Unit
 ) {
     val colors = GlasmioTheme.colors
     val haptic = LocalHapticFeedback.current
@@ -118,13 +123,13 @@ fun InboxScreen(
     val swipeState = rememberGlasmioSwipeActionsState()
     val titleMotion = rememberGlasmioTitleTransitionState(listState, mode = GlasmioTitleMode.Large)
 
-    DisposableEffect(listState) {
+    DisposableEffect(listState, titleMotion) {
         onBindPageScroll(listState)
+        onBindCollapseState(titleMotion.title)
         onDispose { onBindPageScroll(null) }
     }
-    SideEffect { onCollapseChanged(titleMotion.title.value) }
 
-    var priorityExpanded by remember { mutableStateOf(true) }
+    var aiSummaryExpanded by remember { mutableStateOf(false) }
     var dismissedBannerCat by remember { mutableStateOf(setOf<MailCategory>()) }
     var contextTarget by remember { mutableStateOf<Pair<MailItem, Rect>?>(null) }
     var remindMenuTarget by remember { mutableStateOf<Pair<MailItem, Rect>?>(null) }
@@ -143,12 +148,8 @@ fun InboxScreen(
         }
     }
 
-    val priorityItems = remember(messages, showCategoryStrip, activeCategory, filterConfig) {
-        if (!showCategoryStrip || filterConfig.isActive) emptyList()
-        else if (activeCategory == MailCategory.PRIMARY || activeCategory == MailCategory.ALL) {
-            messages.filter { it.isPriority && !it.prioritySummary.isNullOrBlank() }
-        } else emptyList()
-    }
+    val unreadSummary = remember(messages) { SmartMailIntelligence.summarizeUnread(messages) }
+    val unreadCount = remember(messages) { messages.count { it.isUnread && it.folderName == "Inbox" } }
 
     val subtitleText = when {
         selectMode && selectedIds.isNotEmpty() -> "${selectedIds.size} Selected"
@@ -157,12 +158,10 @@ fun InboxScreen(
         else -> "Updated Just Now"
     }
 
-    // Authentic edge-to-edge pure Apple Mail canvas
     val canvasBg = if (colors.isDark) Color(0xFF000000) else Color(0xFFFFFFFF)
-    // Extra 10.dp top clearance guarantees the large "Inbox" title NEVER sits behind the `<` glass pill!
     val bodyPadding = PaddingValues(
-        top = headerPadding.calculateTopPadding() + 10.dp,
-        bottom = bottomPadding + 32.dp
+        top = headerPadding.calculateTopPadding() + 8.dp,
+        bottom = bottomPadding + 36.dp
     )
 
     GlasmioPageBody(
@@ -183,46 +182,52 @@ fun InboxScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = padding
             ) {
-                // 1. Apple Mail Large Title + Status / Undo Send Pill (`4324.jpg`!)
+                // Item 0 MUST be ONLY the Large Title for 1:1 Glasmio inline title crossfade (Flaw #7!)
                 item(key = "inbox_large_title") {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .graphicsLayer { alpha = (1f - titleMotion.title.value).coerceIn(0f, 1f) }
-                            .padding(horizontal = 16.dp)
-                            .padding(bottom = 10.dp)
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = title,
-                                style = IosTypography.largeTitle,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.content
-                            )
-                            if (undoSendSeconds > 0) {
-                                Row(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(colors.accent.copy(alpha = 0.14f))
-                                        .clickable(onClick = onUndoSend)
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    SfIcon("arrowshape.turn.up.left", null, size = 12.dp, tint = colors.accent)
-                                    Text(
-                                        text = "Undo Send (${undoSendSeconds}s)",
-                                        style = IosTypography.footnote,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = colors.accent
-                                    )
-                                }
+                        Text(
+                            text = title,
+                            style = IosTypography.largeTitle,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.content
+                        )
+                        if (undoSendSeconds > 0) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(colors.accent.copy(alpha = 0.14f))
+                                    .clickable(onClick = onUndoSend)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                SfIcon("arrowshape.turn.up.left", null, size = 12.dp, tint = colors.accent)
+                                Text(
+                                    text = "Undo Send (${undoSendSeconds}s)",
+                                    style = IosTypography.footnote,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.accent
+                                )
                             }
                         }
+                    }
+                }
+
+                // Item 1: Subtitle & Sync Progress
+                item(key = "inbox_subtitle") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(top = 2.dp, bottom = 10.dp)
+                    ) {
                         Text(
                             text = subtitleText,
                             style = IosTypography.footnote,
@@ -239,7 +244,7 @@ fun InboxScreen(
                     }
                 }
 
-                // 2. Authentic Apple Mail Colorful Expandable Category Pills (hidden in List View!)
+                // 2. Authentic Apple Mail Colorful Expandable Category Pills (Now works on Individual Inboxes too — Flaw #6!)
                 if (showCategoryStrip) {
                     item(key = "apple_mail_categories") {
                         AppleMailCategoryBar(
@@ -256,7 +261,6 @@ fun InboxScreen(
                         )
                     }
 
-                    // Tinted Category Info Banner (`4324.jpg` / `4323.jpg`: Transactions Green, Updates Indigo, Promotions Pink, All Mail Slate!)
                     if (activeCategory != MailCategory.PRIMARY && activeCategory !in dismissedBannerCat) {
                         item(key = "cat_banner_${activeCategory.name}") {
                             CategoryInfoBanner(
@@ -269,14 +273,13 @@ fun InboxScreen(
                     }
                 }
 
-                // 3. Clean Priority Summary Strip
-                if (priorityItems.isNotEmpty()) {
-                    item(key = "priority_section") {
-                        AppleMailPriorityStrip(
-                            items = priorityItems,
-                            expanded = priorityExpanded,
-                            onToggleExpand = { priorityExpanded = !priorityExpanded },
-                            onOpen = onOpenMessage,
+                // 3. AI Unread Mail Summary Strip (Feature #11)
+                if (unreadCount > 0 && !filterConfig.isActive) {
+                    item(key = "ai_unread_summary") {
+                        AiUnreadSummaryCard(
+                            summary = unreadSummary,
+                            expanded = aiSummaryExpanded,
+                            onToggle = { aiSummaryExpanded = !aiSummaryExpanded },
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                         )
                         Spacer(Modifier.height(6.dp))
@@ -305,7 +308,6 @@ fun InboxScreen(
                             GlasmioListSwipeActions(
                                 state = swipeState,
                                 enabled = !selectMode,
-                                // Leading: Unread (Blue) + Remind Me (Purple `4321.jpg`!)
                                 leadingSwipeActions = GlasmioSwipeActionsConfiguration(
                                     actions = listOf(
                                         GlasmioContextualAction(
@@ -324,7 +326,6 @@ fun InboxScreen(
                                     ),
                                     performsFirstActionWithFullSwipe = true
                                 ),
-                                // Trailing: Trash (Red) + Archive (Purple) + Flag (Orange) (`4332.jpg`!)
                                 trailingSwipeActions = GlasmioSwipeActionsConfiguration(
                                     actions = listOf(
                                         GlasmioContextualAction(
@@ -357,14 +358,18 @@ fun InboxScreen(
                                         if (selectMode) onToggleSelectId(msg.id)
                                         else onOpenMessage(msg)
                                     },
+                                    onAvatarClick = { onAvatarClick(msg) },
                                     onLongClick = {
                                         if (!selectMode) {
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                             rowBounds?.let { contextTarget = msg to it }
                                         }
                                     },
-                                    onPinOtpClick = if (!msg.otpCode.isNullOrBlank()) {
-                                        { onPinOtpLiveUpdate(msg) }
+                                    onCopyOtpClick = if (!msg.otpCode.isNullOrBlank()) {
+                                        { onCopyOtp(msg.otpCode) }
+                                    } else null,
+                                    onPinLiveUpdateClick = if (msg.liveUpdateKind != null) {
+                                        { onPinLiveUpdate(msg) }
                                     } else null
                                 )
                             }
@@ -375,7 +380,6 @@ fun InboxScreen(
         }
     }
 
-    // Remind Me Quick Floating Liquid Glass Menu (`4321.jpg`!)
     remindMenuTarget?.let { (msg, bounds) ->
         GlasmioCascadingMenu(
             anchorBounds = bounds,
@@ -392,7 +396,6 @@ fun InboxScreen(
         )
     }
 
-    // Long-Press Native C++ SDF Context Menu
     contextTarget?.let { (msg, bounds) ->
         GlasmioCascadingMenu(
             anchorBounds = bounds,
@@ -407,15 +410,12 @@ fun InboxScreen(
             ),
             items = buildList {
                 if (!msg.otpCode.isNullOrBlank()) {
-                    add(
-                        GlasmioCascadingMenuItem(
-                            title = "Pin OTP ${msg.otpCode} to Live Update",
-                            systemName = "key.fill",
-                            onClick = { onPinOtpLiveUpdate(msg) }
-                        )
-                    )
+                    add(GlasmioCascadingMenuItem("Copy Code ${msg.otpCode}", systemName = "doc.on.doc", onClick = { onCopyOtp(msg.otpCode) }))
                 }
-                add(GlasmioCascadingMenuItem("Open Conversation", systemName = "envelope.open", onClick = { onOpenMessage(msg) }))
+                if (msg.liveUpdateKind != null) {
+                    add(GlasmioCascadingMenuItem("Pin to Android 16 Live Update", systemName = msg.liveUpdateKind.sfSymbol, onClick = { onPinLiveUpdate(msg) }))
+                }
+                add(GlasmioCascadingMenuItem("Sender Contact Card", systemName = "person.crop.circle", onClick = { onAvatarClick(msg) }))
                 add(GlasmioCascadingMenuItem(if (msg.isUnread) "Mark as Read" else "Mark as Unread", systemName = "envelope.badge", onClick = { onToggleRead(msg.id) }))
                 add(GlasmioCascadingMenuItem("Remind Me…", systemName = "clock", onClick = { onOpenCustomRemind(msg) }))
                 add(GlasmioCascadingMenuItem("Categorize Sender", systemName = "tray.full", onClick = { onOpenCategorizeSender(msg) }))
@@ -423,6 +423,75 @@ fun InboxScreen(
                 add(GlasmioCascadingMenuItem("Move to Trash", systemName = "trash", destructive = true, onClick = { onTrash(msg.id) }))
             }
         )
+    }
+}
+
+@Composable
+private fun AiUnreadSummaryCard(
+    summary: AiEmailSummary,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = GlasmioTheme.colors
+    val cardShape = ContinuousRoundedRectangle(18.dp)
+    val surfaceColor = if (colors.isDark) Color(0xFF151824) else Color(0xFFF3F6FC)
+    val borderColor = if (colors.isDark) Color(0xFF424A72).copy(alpha = 0.55f) else Color(0xFF007AFF).copy(alpha = 0.16f)
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(surfaceColor)
+            .border(0.75.dp, borderColor, cardShape)
+            .animateContentSize(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SfIcon("sparkles", null, size = 15.dp, tint = Color(0xFFBF5AF2))
+                Text(
+                    text = summary.headline,
+                    style = IosTypography.subheadline,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.content
+                )
+            }
+            SfIcon(if (expanded) "chevron.up" else "chevron.down", null, size = 12.dp, tint = colors.secondaryContent)
+        }
+
+        AnimatedVisibility(visible = expanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                summary.bullets.forEach { bullet ->
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("•", style = IosTypography.footnote, fontWeight = FontWeight.Bold, color = Color(0xFFBF5AF2))
+                        Text(bullet, style = IosTypography.footnote, color = colors.content)
+                    }
+                }
+                if (!summary.actionHint.isNullOrBlank()) {
+                    Text(
+                        text = summary.actionHint,
+                        style = IosTypography.caption1,
+                        color = colors.secondaryContent,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -505,99 +574,14 @@ private fun CategoryInfoBanner(
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(
-                text = category.bannerTitle,
-                style = IosTypography.subheadline,
-                fontWeight = FontWeight.SemiBold,
-                color = titleColor
-            )
-            Text(
-                text = category.bannerBody,
-                style = IosTypography.footnote,
-                color = colors.secondaryContent
-            )
+            Text(category.bannerTitle, style = IosTypography.subheadline, fontWeight = FontWeight.SemiBold, color = titleColor)
+            Text(category.bannerBody, style = IosTypography.footnote, color = colors.secondaryContent)
         }
         Box(
-            modifier = Modifier
-                .size(24.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onDismiss),
+            modifier = Modifier.size(24.dp).clip(CircleShape).clickable(onClick = onDismiss),
             contentAlignment = Alignment.Center
         ) {
             SfIcon("xmark", "Dismiss", size = 12.dp, tint = colors.secondaryContent)
-        }
-    }
-}
-
-@Composable
-private fun AppleMailPriorityStrip(
-    items: List<MailItem>,
-    expanded: Boolean,
-    onToggleExpand: () -> Unit,
-    onOpen: (MailItem) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colors = GlasmioTheme.colors
-    val cardShape = ContinuousRoundedRectangle(18.dp)
-    val surfaceColor = if (colors.isDark) Color(0xFF161822) else Color(0xFFF5F6FA)
-    val borderColor = if (colors.isDark) Color(0xFF383B52).copy(alpha = 0.55f) else Color(0xFF007AFF).copy(alpha = 0.14f)
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(cardShape)
-            .background(surfaceColor)
-            .border(0.75.dp, borderColor, cardShape)
-            .animateContentSize(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium))
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onToggleExpand)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                SfIcon("sparkles", null, size = 14.dp, tint = Color(0xFFBF5AF2))
-                Text(
-                    text = "PRIORITY · ${items.size}",
-                    style = IosTypography.caption1,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.6.sp,
-                    color = colors.secondaryContent
-                )
-            }
-            SfIcon(if (expanded) "chevron.up" else "chevron.down", null, size = 12.dp, tint = colors.secondaryContent)
-        }
-
-        AnimatedVisibility(visible = expanded) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                items.forEachIndexed { idx, pm ->
-                    if (idx > 0) {
-                        HorizontalDivider(Modifier.padding(start = 56.dp, end = 14.dp), thickness = 0.5.dp, color = colors.separator)
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpen(pm) }
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier.size(32.dp).clip(CircleShape).background(pm.avatarColor),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(pm.initials, style = IosTypography.caption1, fontWeight = FontWeight.Bold, color = Color.White)
-                        }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text(pm.senderName, style = IosTypography.subheadline, fontWeight = FontWeight.SemiBold, color = colors.content, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(pm.prioritySummary ?: pm.snippet, style = IosTypography.footnote, color = colors.secondaryContent, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -611,8 +595,10 @@ fun AppleMailConversationRow(
     selected: Boolean,
     showTopSeparator: Boolean,
     onClick: () -> Unit,
+    onAvatarClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
-    onPinOtpClick: (() -> Unit)? = null
+    onCopyOtpClick: (() -> Unit)? = null,
+    onPinLiveUpdateClick: (() -> Unit)? = null
 ) {
     val colors = GlasmioTheme.colors
     val rowBg = if (colors.isDark) Color(0xFF000000) else Color(0xFFFFFFFF)
@@ -629,13 +615,14 @@ fun AppleMailConversationRow(
                 .padding(start = 6.dp, end = 16.dp, top = 11.dp, bottom = 11.dp),
             verticalAlignment = Alignment.Top
         ) {
-            // Unread blue dot gutter
+            // Left unread blue dot gutter
             Box(modifier = Modifier.width(14.dp).padding(top = 6.dp), contentAlignment = Alignment.Center) {
                 if (!selectMode && item.isUnread) {
                     Box(Modifier.size(9.dp).clip(CircleShape).background(colors.accent))
                 }
             }
 
+            // Clickable Avatar -> Opens iOS Contact Poster Sheet (`4237.webp` — Feature #10!)
             if (selectMode) {
                 Box(modifier = Modifier.padding(top = 1.dp, end = 11.dp).size(38.dp), contentAlignment = Alignment.Center) {
                     SfIcon(
@@ -651,7 +638,8 @@ fun AppleMailConversationRow(
                         .padding(top = 1.dp, end = 11.dp)
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(item.avatarColor),
+                        .background(item.avatarColor)
+                        .then(if (onAvatarClick != null) Modifier.clickable(onClick = onAvatarClick) else Modifier),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(item.initials, style = IosTypography.footnote, fontWeight = FontWeight.SemiBold, color = Color.White)
@@ -714,25 +702,54 @@ fun AppleMailConversationRow(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                // Quick OTP Live Update badge directly on OTP emails!
-                if (!item.otpCode.isNullOrBlank() && onPinOtpClick != null) {
-                    Spacer(Modifier.height(4.dp))
+                // Quick Interactive Pills directly in Inbox Preview (Copy Alphanumeric/Symbol OTP + Live Update chips!)
+                if ((!item.otpCode.isNullOrBlank() && onCopyOtpClick != null) || (item.liveUpdateKind != null && onPinLiveUpdateClick != null)) {
+                    Spacer(Modifier.height(5.dp))
                     Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(colors.accent.copy(alpha = 0.13f))
-                            .clickable(onClick = onPinOtpClick)
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        SfIcon("key.fill", null, size = 11.dp, tint = colors.accent)
-                        Text(
-                            text = "OTP ${item.otpCode} · Pin Live Update",
-                            style = IosTypography.caption1,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.accent
-                        )
+                        if (!item.otpCode.isNullOrBlank() && onCopyOtpClick != null) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(colors.accent)
+                                    .clickable(onClick = onCopyOtpClick)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                SfIcon("doc.on.doc", null, size = 11.dp, tint = Color.White)
+                                Text(
+                                    text = "Copy ${item.otpCode}",
+                                    style = IosTypography.caption1,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+
+                        if (item.liveUpdateKind != null && onPinLiveUpdateClick != null) {
+                            val kind = item.liveUpdateKind
+                            val chipLabel = if (kind == LiveUpdateKind.OTP) "Live Update" else (item.liveUpdateBadgeText ?: kind.label)
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(kind.accentColor.copy(alpha = 0.15f))
+                                    .clickable(onClick = onPinLiveUpdateClick)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                SfIcon(kind.sfSymbol, null, size = 11.dp, tint = kind.accentColor)
+                                Text(
+                                    text = chipLabel,
+                                    style = IosTypography.caption1,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = kind.accentColor
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -15,14 +15,19 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.mail.my.MainActivity
 import com.mail.my.R
+import com.mail.my.data.model.LiveUpdateKind
 
 /**
- * Native Android 16 (API 36+) Live Updates Manager for My Mail v2:
- *  - Uses crisp monochrome `R.drawable.ic_stat_mymail` for the status-bar Live Update pill
- *    AND `R.mipmap.ic_launcher` as `largeIcon` so the expanded card also shows the app logo cleanly!
- *  - Uses Android's native SystemUI chronometer (`setUsesChronometer(true)` + `setChronometerCountDown(true)`
- *    + `setWhen(endTimeMs)` + `setTimeoutAfter(...)`) so countdowns tick smoothly even in background
- *    and NEVER freeze at 38s!
+ * Full Android 16 (API 36+) Live Updates Suite for My Mail v2:
+ *  - Crisp monochrome `R.drawable.ic_stat_mymail` status-bar pill + app `largeIcon` on expanded card.
+ *  - Native SystemUI chronometer countdown (`setUsesChronometer + setChronometerCountDown + setWhen`) ->
+ *    NEVER freezes in background!
+ *  - Supports:
+ *      1. OTP / 2FA Verification Codes (any digits/letters/symbols + one-tap Copy button!)
+ *      2. Delivery & Order Tracking (segmented `ProgressStyle` bar)
+ *      3. Flight / Train Ticket Confirmations (PNR & route pill)
+ *      4. Bank Debit / Credit & Refund Alerts (2-min auto-dismiss smart pill)
+ *      5. Undo Send 8s Countdown & Document Save Progress
  */
 object MailLiveUpdateManager {
     private const val TAG = "MyMailLiveUpdate"
@@ -32,19 +37,13 @@ object MailLiveUpdateManager {
     const val NOTIF_ID_OTP = 2601
     const val NOTIF_ID_UNDO_SEND = 2602
     const val NOTIF_ID_TRANSFER = 2603
+    const val NOTIF_ID_DELIVERY = 2604
+    const val NOTIF_ID_TICKET = 2605
+    const val NOTIF_ID_FINANCE = 2606
 
     @Volatile var onOtpCopied: ((String) -> Unit)? = null
     @Volatile var onUndoSendFromNotification: (() -> Unit)? = null
     @Volatile var onCancelTransfer: (() -> Unit)? = null
-
-    private val otpRegex = Regex(
-        """(?i)(?:otp|code|passcode|pin|verification)[^0-9]{0,18}(\d{4,8})\b|\b(\d{6})\b"""
-    )
-
-    fun extractOtpCode(text: String): String? {
-        val m = otpRegex.find(text) ?: return null
-        return m.groupValues[1].ifBlank { m.groupValues[2] }.takeIf { it.length in 4..8 }
-    }
 
     fun hasNotificationPermission(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -52,9 +51,7 @@ object MailLiveUpdateManager {
                 context,
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
-        } else {
-            true
-        }
+        } else true
     }
 
     private fun ensureChannel(context: Context): NotificationManager? {
@@ -65,7 +62,7 @@ object MailLiveUpdateManager {
                 CHANNEL_NAME,
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Live OTP codes, Undo Send timers, and attachment transfer progress"
+                description = "Live OTP codes, deliveries, tickets, bank alerts, Undo Send & file saves"
                 setShowBadge(false)
                 enableVibration(false)
                 setSound(null, null)
@@ -82,6 +79,19 @@ object MailLiveUpdateManager {
         return PendingIntent.getActivity(
             context,
             100,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun dismissPendingIntent(context: Context, notifId: Int): PendingIntent {
+        val intent = Intent(context, MailLiveActionReceiver::class.java).apply {
+            action = MailLiveActionReceiver.ACTION_CANCEL_LIVE
+            putExtra(MailLiveActionReceiver.EXTRA_NOTIF_ID, notifId)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            notifId * 10 + 9,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -128,10 +138,6 @@ object MailLiveUpdateManager {
         }
     }
 
-    /**
-     * Posts/updates an Android 16 Live Update pill displaying the OTP code directly in the status bar
-     * with a native SystemUI countdown chronometer (never freezes in background!) and one-tap **Copy** button!
-     */
     fun showOtpLiveUpdate(
         context: Context,
         sender: String,
@@ -155,17 +161,6 @@ object MailLiveUpdateManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val dismissIntent = Intent(context, MailLiveActionReceiver::class.java).apply {
-            action = MailLiveActionReceiver.ACTION_CANCEL_LIVE
-            putExtra(MailLiveActionReceiver.EXTRA_NOTIF_ID, NOTIF_ID_OTP)
-        }
-        val dismissPending = PendingIntent.getBroadcast(
-            context,
-            NOTIF_ID_OTP * 10 + 2,
-            dismissIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
         val copyAction = Notification.Action.Builder(
             Icon.createWithResource(context, android.R.drawable.ic_menu_edit),
             "Copy $otpCode",
@@ -175,7 +170,7 @@ object MailLiveUpdateManager {
         val dismissAction = Notification.Action.Builder(
             Icon.createWithResource(context, android.R.drawable.ic_menu_close_clear_cancel),
             "Dismiss",
-            dismissPending
+            dismissPendingIntent(context, NOTIF_ID_OTP)
         ).build()
 
         val elapsed = (totalSec - remainingSec).coerceIn(0, totalSec)
@@ -184,8 +179,8 @@ object MailLiveUpdateManager {
         val builder = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_mymail)
             .setLargeIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
-            .setContentTitle("OTP: $otpCode")
-            .setContentText("$sender · Verification Code")
+            .setContentTitle("Code: $otpCode")
+            .setContentText("$sender · Verification")
             .setSubText("Live OTP")
             .setWhen(endTimeMillis)
             .setShowWhen(true)
@@ -204,8 +199,58 @@ object MailLiveUpdateManager {
             maxProgress = totalSec.coerceAtLeast(1),
             segmentColor = 0xFF0A84FF.toInt()
         )
-
         nm.notify(NOTIF_ID_OTP, builder.build())
+        return true
+    }
+
+    /**
+     * Posts a rich Android 16 Live Update for Delivery, Ticket, Bank Debit, Bank Credit, or Refund!
+     */
+    fun showSmartEventLiveUpdate(
+        context: Context,
+        kind: LiveUpdateKind,
+        title: String,
+        subtitle: String,
+        shortPillText: String,
+        progressPct: Int = 100
+    ): Boolean {
+        if (!hasNotificationPermission(context)) return false
+        val nm = ensureChannel(context) ?: return false
+
+        val (notifId, colorInt, timeoutMs) = when (kind) {
+            LiveUpdateKind.DELIVERY -> Triple(NOTIF_ID_DELIVERY, 0xFFFF9500.toInt(), 30 * 60_000L)
+            LiveUpdateKind.TICKET -> Triple(NOTIF_ID_TICKET, 0xFF5856D6.toInt(), 60 * 60_000L)
+            LiveUpdateKind.BANK_DEBIT -> Triple(NOTIF_ID_FINANCE, 0xFFFF3B30.toInt(), 2 * 60_000L)
+            LiveUpdateKind.BANK_CREDIT -> Triple(NOTIF_ID_FINANCE, 0xFF34C759.toInt(), 2 * 60_000L)
+            LiveUpdateKind.REFUND -> Triple(NOTIF_ID_FINANCE, 0xFF30B0C7.toInt(), 2 * 60_000L)
+            LiveUpdateKind.OTP -> Triple(NOTIF_ID_OTP, 0xFF0A84FF.toInt(), 5 * 60_000L)
+        }
+
+        val dismissAction = Notification.Action.Builder(
+            Icon.createWithResource(context, android.R.drawable.ic_menu_close_clear_cancel),
+            "Dismiss",
+            dismissPendingIntent(context, notifId)
+        ).build()
+
+        val builder = Notification.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_mymail)
+            .setLargeIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
+            .setContentTitle(title)
+            .setContentText(subtitle)
+            .setSubText(kind.label)
+            .setTimeoutAfter(timeoutMs)
+            .setContentIntent(contentOpenIntent(context))
+            .addAction(dismissAction)
+            .setColor(colorInt)
+
+        applyAndroid16LiveUpdatePromotions(
+            builder = builder,
+            shortCriticalText = shortPillText.take(14),
+            progress = progressPct.coerceIn(5, 100),
+            maxProgress = 100,
+            segmentColor = colorInt
+        )
+        nm.notify(notifId, builder.build())
         return true
     }
 
@@ -261,7 +306,6 @@ object MailLiveUpdateManager {
             maxProgress = totalSec.coerceAtLeast(1),
             segmentColor = 0xFF34C759.toInt()
         )
-
         nm.notify(NOTIF_ID_UNDO_SEND, builder.build())
         return true
     }
@@ -275,23 +319,13 @@ object MailLiveUpdateManager {
         if (!hasNotificationPermission(context)) return false
         val nm = ensureChannel(context) ?: return false
 
-        val cancelIntent = Intent(context, MailLiveActionReceiver::class.java).apply {
-            action = MailLiveActionReceiver.ACTION_CANCEL_LIVE
-            putExtra(MailLiveActionReceiver.EXTRA_NOTIF_ID, NOTIF_ID_TRANSFER)
-        }
-        val cancelPending = PendingIntent.getBroadcast(
-            context,
-            NOTIF_ID_TRANSFER * 10 + 1,
-            cancelIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
         val cancelAction = Notification.Action.Builder(
             Icon.createWithResource(context, android.R.drawable.ic_menu_close_clear_cancel),
             "Cancel",
-            cancelPending
+            dismissPendingIntent(context, NOTIF_ID_TRANSFER)
         ).build()
 
-        val verb = if (isUpload) "Uploading" else "Downloading"
+        val verb = if (isUpload) "Uploading" else "Saving"
         val builder = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_mymail)
             .setLargeIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
@@ -308,7 +342,6 @@ object MailLiveUpdateManager {
             maxProgress = 100,
             segmentColor = 0xFF5856D6.toInt()
         )
-
         nm.notify(NOTIF_ID_TRANSFER, builder.build())
         return true
     }

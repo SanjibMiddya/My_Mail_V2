@@ -85,6 +85,12 @@ import com.mail.my.notifications.MailLiveUpdateManager
 import com.mail.my.ui.components.AboutCategoriesSheet
 import com.mail.my.ui.components.AddAccountFlowSheet
 import com.mail.my.ui.components.CategorizeSenderSheet
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.ui.graphics.Brush
+import com.mail.my.data.model.LiveUpdateKind
+import com.mail.my.data.model.LiveUpdatePreferences
+import com.mail.my.ui.components.ContactPosterSheet
 import com.mail.my.ui.components.DocumentPreviewRequest
 import com.mail.my.ui.components.DocumentViewerSheet
 import com.mail.my.ui.components.FiltersSheet
@@ -239,7 +245,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
     var progressiveTopBarBlur by remember { mutableStateOf(true) }
     var reduceTransparency by remember { mutableStateOf(false) }
     var hdrEffects by remember { mutableStateOf(false) }
-    var liveUpdatesEnabled by remember { mutableStateOf(true) }
+    var livePrefs by remember { mutableStateOf(LiveUpdatePreferences()) }
 
     SideEffect { onWindowConfig(isDark, hdrEffects && !reduceTransparency) }
 
@@ -272,7 +278,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
         pendingLiveAction = null
     }
     fun runWithNotifPermission(action: () -> Unit) {
-        if (!liveUpdatesEnabled) return
+        if (!livePrefs.masterEnabled) return
         if (MailLiveUpdateManager.hasNotificationPermission(context)) {
             action()
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -291,7 +297,8 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
     val backStack = remember { mutableStateListOf(ROUTE_MAILBOXES, ROUTE_INBOX) }
     val currentRoute = backStack.lastOrNull() ?: ROUTE_MAILBOXES
     val headerMotion = remember { GlasmioNavHeaderMotion(ROUTE_INBOX) }
-    val collapseMap = remember { mutableStateMapOf<String, Float>() }
+    // Live State<Float> map so GlasmioHeaderScrollState reads scroll collapse in real-time (ZERO double-title bug — Flaw #7!)
+    val collapseStateMap = remember { mutableStateMapOf<String, State<Float>>() }
     val pageScrollMap = remember { mutableStateMapOf<String, ScrollableState?>() }
 
     val navigationScrollState = rememberGlasmioNavigationScrollState(
@@ -303,7 +310,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
     var accounts by remember { mutableStateOf(SampleMailData.initialAccounts) }
     var smartMailboxes by remember { mutableStateOf(SampleMailData.initialSmartMailboxes) }
     var vips by remember { mutableStateOf(SampleMailData.initialVips) }
-    var messages by remember { mutableStateOf(SampleMailData.initialMessages) }
+    var messages by remember { mutableStateOf(SampleMailData.createInitialMessages()) }
 
     var mailboxesEditMode by remember { mutableStateOf(false) }
     var activeMailboxTitle by remember { mutableStateOf("Inbox") }
@@ -343,6 +350,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
     var activeReaderMessageId by remember { mutableStateOf<String?>(null) }
     var readerStepDirection by remember { mutableIntStateOf(1) }
     var docPreviewRequest by remember { mutableStateOf<DocumentPreviewRequest?>(null) }
+    var contactPosterSender by remember { mutableStateOf<MailItem?>(null) }
     var inboxMenuOpen by remember { mutableStateOf(false) }
     var showFiltersSheet by remember { mutableStateOf(false) }
     var showAboutCategories by remember { mutableStateOf(false) }
@@ -441,6 +449,75 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
         }
     }
 
+    val startSmartLiveUpdate: (MailItem) -> Unit = { msg ->
+        val kind = msg.liveUpdateKind
+        when {
+            !msg.otpCode.isNullOrBlank() && livePrefs.otpEnabled -> startOtpLiveUpdate(msg.senderName, msg.otpCode)
+            kind == LiveUpdateKind.DELIVERY && livePrefs.deliveryEnabled -> runWithNotifPermission {
+                MailLiveUpdateManager.showSmartEventLiveUpdate(
+                    context = context,
+                    kind = kind,
+                    title = msg.contextualActionTitle ?: msg.subject,
+                    subtitle = msg.contextualActionSubtitle ?: msg.snippet,
+                    shortPillText = msg.liveUpdateBadgeText ?: "Delivery",
+                    progressPct = msg.liveUpdateProgressPct.coerceIn(10, 100)
+                )
+                toastHost.show("Delivery Live Update Active", msg.contextualActionTitle ?: msg.subject, icon = { SfIcon(kind.sfSymbol, null, tint = kind.accentColor) })
+            }
+            kind == LiveUpdateKind.TICKET && livePrefs.ticketEnabled -> runWithNotifPermission {
+                MailLiveUpdateManager.showSmartEventLiveUpdate(
+                    context = context,
+                    kind = kind,
+                    title = msg.contextualActionTitle ?: msg.subject,
+                    subtitle = msg.contextualActionSubtitle ?: msg.snippet,
+                    shortPillText = msg.liveUpdateBadgeText ?: "Ticket",
+                    progressPct = msg.liveUpdateProgressPct.coerceIn(10, 100)
+                )
+                toastHost.show("Ticket Live Update Active", msg.contextualActionTitle ?: msg.subject, icon = { SfIcon(kind.sfSymbol, null, tint = kind.accentColor) })
+            }
+            (kind == LiveUpdateKind.BANK_DEBIT || kind == LiveUpdateKind.BANK_CREDIT || kind == LiveUpdateKind.REFUND) && livePrefs.financeEnabled -> runWithNotifPermission {
+                MailLiveUpdateManager.showSmartEventLiveUpdate(
+                    context = context,
+                    kind = kind,
+                    title = msg.contextualActionTitle ?: msg.subject,
+                    subtitle = msg.contextualActionSubtitle ?: msg.snippet,
+                    shortPillText = msg.liveUpdateBadgeText ?: kind.label,
+                    progressPct = 100
+                )
+                toastHost.show("${kind.label} Live Update", msg.contextualActionTitle ?: msg.subject, icon = { SfIcon(kind.sfSymbol, null, tint = kind.accentColor) })
+            }
+        }
+    }
+
+    // Automatic OTP Validity Expiry -> Auto-Trash + Refractive Undo Toast (Feature #9!)
+    LaunchedEffect(livePrefs.autoTrashExpiredOtp) {
+        if (!livePrefs.autoTrashExpiredOtp) return@LaunchedEffect
+        while (isActive) {
+            delay(3000L)
+            val now = System.currentTimeMillis()
+            val expired = messages.filter { m ->
+                m.folderName == "Inbox" &&
+                    !m.otpCode.isNullOrBlank() &&
+                    (m.otpExpiresAtMillis ?: (m.receivedAtMillis + 3_600_000L)) <= now
+            }
+            if (expired.isNotEmpty()) {
+                val expIds = expired.map { it.id }.toSet()
+                val snapshotBefore = messages
+                messages = messages.map { if (it.id in expIds) it.copy(folderName = "Trash", isUnread = false) else it }
+                MailLiveUpdateManager.cancel(context, MailLiveUpdateManager.NOTIF_ID_OTP)
+                val first = expired.first()
+                toastHost.show(
+                    title = "Expired OTP Auto-Trashed",
+                    body = "${first.senderName} (${first.otpCode})",
+                    actionLabel = "Undo",
+                    onAction = { messages = snapshotBefore },
+                    durationMillis = 4_500L,
+                    icon = { SfIcon("trash.fill", null, tint = Color(0xFFFF3B30)) }
+                )
+            }
+        }
+    }
+
     val startDownloadLiveUpdate: (String) -> Unit = { fileName ->
         runWithNotifPermission {
             transferLiveJob?.cancel()
@@ -452,7 +529,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                 }
                 MailLiveUpdateManager.cancel(context, MailLiveUpdateManager.NOTIF_ID_TRANSFER)
                 toastHost.show(
-                    title = "Download Complete",
+                    title = "Saved to Downloads",
                     body = fileName,
                     icon = { SfIcon("checkmark.circle.fill", null, tint = Color(0xFF34C759)) }
                 )
@@ -730,6 +807,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                 selectMode = false,
                                                 selected = false,
                                                 showTopSeparator = idx > 0,
+                                                onAvatarClick = { contactPosterSender = msg },
                                                 onClick = {
                                                     searchOpen = false
                                                     searchQuery = TextFieldValue("")
@@ -794,7 +872,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                         val scrollState = remember(key) {
                                             GlasmioHeaderScrollState(
                                                 collapseProgress = {
-                                                    collapseMap[key] ?: if (key == ROUTE_READER || key == ROUTE_GLASS_STUDIO) 1f else 0f
+                                                    collapseStateMap[key]?.value ?: if (key == ROUTE_READER || key == ROUTE_GLASS_STUDIO) 1f else 0f
                                                 }
                                             )
                                         }
@@ -923,18 +1001,45 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                     bottomBar = {
                                         val searchMorph = searchTransition.progressState.value.coerceIn(0f, 1f)
                                         if (!searchOpen || searchMorph < 0.99f) {
-                                            // Native Glasmio Bottom Progressive Blur across all screens (Flaw #10!)
+                                            // Authentic iOS 27 Top & Bottom Progressive Blur + Soft Feather Gradient (Flaw #8!)
+                                            val edgeBase = if (isDark) Color(0xFF000000) else Color(0xFFFFFFFF)
+                                            if (progressiveTopBarBlur && !reduceTransparency) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopCenter)
+                                                        .fillMaxWidth()
+                                                        .height(108.dp)
+                                                        .background(
+                                                            Brush.verticalGradient(
+                                                                colorStops = arrayOf(
+                                                                    0f to edgeBase.copy(alpha = 0.78f),
+                                                                    0.55f to edgeBase.copy(alpha = 0.32f),
+                                                                    1f to Color.Transparent
+                                                                )
+                                                            )
+                                                        )
+                                                )
+                                            }
                                             Box(
                                                 modifier = Modifier
                                                     .align(Alignment.BottomCenter)
                                                     .fillMaxWidth()
-                                                    .height(104.dp)
+                                                    .height(126.dp)
                                                     .progressiveBlurBackdrop(
                                                         backdrop = navigationBackdrop,
                                                         active = !reduceTransparency,
                                                         alpha = { (1f - searchMorph).coerceIn(0f, 1f) },
-                                                        maxRadius = 12.dp,
+                                                        maxRadius = 16.dp,
                                                         bottomEdge = true
+                                                    )
+                                                    .background(
+                                                        Brush.verticalGradient(
+                                                            colorStops = arrayOf(
+                                                                0f to Color.Transparent,
+                                                                0.42f to edgeBase.copy(alpha = 0.34f),
+                                                                1f to edgeBase.copy(alpha = 0.86f)
+                                                            )
+                                                        )
                                                     )
                                             )
                                             GlasmioBackdropProvider(bottomBackdrop) {
@@ -1238,7 +1343,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                             headerPadding = headerPadding,
                                                             bottomPadding = 76.dp + extraDraftSpace,
                                                             onBindPageScroll = { pageScrollMap[entryKey] = it },
-                                                            onCollapseChanged = { collapseMap[entryKey] = it },
+                                                            onBindCollapseState = { collapseStateMap[entryKey] = it },
                                                             onSelectMailbox = { title, filterKey ->
                                                                 activeMailboxTitle = title
                                                                 activeMailboxFilter = filterKey
@@ -1256,7 +1361,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                         InboxScreen(
                                                             title = activeMailboxTitle,
                                                             messages = filteredMailboxMessages,
-                                                            supportsCategories = activeMailboxFilter == "all_inboxes",
+                                                            supportsCategories = activeMailboxFilter == "all_inboxes" || activeMailboxFilter.endsWith(":Inbox", ignoreCase = true),
                                                             viewMode = inboxViewMode,
                                                             showContactPhotos = showContactPhotos,
                                                             activeCategory = activeCategory,
@@ -1275,8 +1380,9 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                             headerPadding = headerPadding,
                                                             bottomPadding = 86.dp + extraDraftSpace,
                                                             onBindPageScroll = { pageScrollMap[entryKey] = it },
-                                                            onCollapseChanged = { collapseMap[entryKey] = it },
+                                                            onBindCollapseState = { collapseStateMap[entryKey] = it },
                                                             onOpenMessage = openReader,
+                                                            onAvatarClick = { contactPosterSender = it },
                                                             onReplyMessage = { openReplyCompose(it, "Re:") },
                                                             onToggleRead = toggleRead,
                                                             onToggleFlag = toggleFlag,
@@ -1294,9 +1400,14 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                             },
                                                             onOpenCustomRemind = { remindTarget = it },
                                                             onOpenCategorizeSender = { categorizeTarget = it },
-                                                            onPinOtpLiveUpdate = { msg ->
-                                                                msg.otpCode?.let { code -> startOtpLiveUpdate(msg.senderName, code) }
-                                                            }
+                                                            onCopyOtp = { code ->
+                                                                copyTextToClipboard("OTP", code)
+                                                                toastHost.show(
+                                                                    title = "Copied Code $code",
+                                                                    icon = { SfIcon("doc.on.doc", null, tint = colors.accent) }
+                                                                )
+                                                            },
+                                                            onPinLiveUpdate = { msg -> startSmartLiveUpdate(msg) }
                                                         )
                                                     }
 
@@ -1309,7 +1420,8 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                                 headerPadding = headerPadding,
                                                                 bottomPadding = 90.dp + extraDraftSpace,
                                                                 onBindPageScroll = { pageScrollMap[entryKey] = it },
-                                                                onCollapseChanged = { collapseMap[entryKey] = it },
+                                                                onBindCollapseState = { collapseStateMap[entryKey] = it },
+                                                                onAvatarClick = { contactPosterSender = it },
                                                                 onUnsubscribe = {
                                                                     toastHost.show(
                                                                         title = "Unsubscribed",
@@ -1320,31 +1432,14 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                                 onCopyOtp = { code ->
                                                                     copyTextToClipboard("OTP", code)
                                                                     toastHost.show(
-                                                                        title = "Copied OTP $code",
+                                                                        title = "Copied Code $code",
                                                                         icon = { SfIcon("doc.on.doc", null, tint = colors.accent) }
                                                                     )
                                                                 },
-                                                                onPinOtpLiveUpdate = { code ->
-                                                                    startOtpLiveUpdate(msg.senderName, code)
-                                                                },
+                                                                onPinLiveUpdate = { m -> startSmartLiveUpdate(m) },
                                                                 onPreviewAttachment = { fileName, sz ->
-                                                                    docPreviewRequest = DocumentPreviewRequest(fileName, sz, null)
+                                                                    docPreviewRequest = DocumentPreviewRequest(fileName, sz, null, isOwnAttachment = false)
                                                                 },
-                                                                onToggleVipSender = {
-                                                                    val nextVip = !msg.isVip
-                                                                    messages = messages.map {
-                                                                        if (it.senderEmail == msg.senderEmail) it.copy(isVip = nextVip) else it
-                                                                    }
-                                                                    if (nextVip && vips.none { it.second == msg.senderEmail }) {
-                                                                        vips = vips + (msg.senderName to msg.senderEmail)
-                                                                    }
-                                                                    toastHost.show(
-                                                                        title = if (nextVip) "Added to VIP" else "Removed from VIP",
-                                                                        body = msg.senderName,
-                                                                        icon = { SfIcon("star.fill", null, tint = Color(0xFFFF9500)) }
-                                                                    )
-                                                                },
-                                                                onCategorizeSender = { categorizeTarget = msg },
                                                                 onBlockSender = {
                                                                     val nextBlock = !msg.isBlocked
                                                                     messages = messages.map {
@@ -1376,14 +1471,31 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                             onReduceTransparencyChange = { reduceTransparency = it },
                                                             hdrEffects = hdrEffects,
                                                             onHdrEffectsChange = { hdrEffects = it },
-                                                            liveUpdatesEnabled = liveUpdatesEnabled,
-                                                            onLiveUpdatesEnabledChange = { liveUpdatesEnabled = it },
-                                                            onTestOtpLiveUpdate = { startOtpLiveUpdate("Axis Bank Security", "849206") },
-                                                            onTestDownloadLiveUpdate = { startDownloadLiveUpdate("EV_Sanction_DO_2027.pdf") },
+                                                            livePrefs = livePrefs,
+                                                            onLivePrefsChange = { livePrefs = it },
+                                                            onTestLiveUpdate = { kind ->
+                                                                val match = messages.firstOrNull { it.liveUpdateKind == kind }
+                                                                if (match != null) {
+                                                                    startSmartLiveUpdate(match)
+                                                                } else {
+                                                                    startOtpLiveUpdate("GitHub Security", "G7@k9P")
+                                                                }
+                                                            },
+                                                            onTestOtpAutoTrash = {
+                                                                val otpMsg = messages.firstOrNull { it.folderName == "Inbox" && !it.otpCode.isNullOrBlank() }
+                                                                if (otpMsg != null) {
+                                                                    // Expire it right now so the live Auto-Trash monitor sweeps it cleanly!
+                                                                    messages = messages.map {
+                                                                        if (it.id == otpMsg.id) it.copy(otpExpiresAtMillis = System.currentTimeMillis() - 1000L) else it
+                                                                    }
+                                                                } else {
+                                                                    toastHost.show("No active OTP in Inbox", icon = { SfIcon("checkmark.circle.fill", null, tint = Color(0xFF34C759)) })
+                                                                }
+                                                            },
                                                             headerPadding = headerPadding,
                                                             bottomPadding = 24.dp,
                                                             onBindPageScroll = { pageScrollMap[entryKey] = it },
-                                                            onCollapseChanged = { collapseMap[entryKey] = it },
+                                                            onBindCollapseState = { collapseStateMap[entryKey] = it },
                                                             onOpenAddAccount = { showAddAccount = true },
                                                             onOpenGlassStudio = { pushRoute(ROUTE_GLASS_STUDIO) },
                                                             onReplayWelcome = {
@@ -1397,7 +1509,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                         GlassMaterialStudioScreen(
                                                             headerPadding = headerPadding,
                                                             bottomPadding = 24.dp,
-                                                            onCollapseChanged = { collapseMap[entryKey] = it }
+                                                            onBindCollapseState = { collapseStateMap[entryKey] = it }
                                                         )
                                                     }
                                                 }
@@ -1588,7 +1700,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                     for (rem in 8 downTo 1) {
                                         if (!isActive) break
                                         undoSendSeconds = rem
-                                        if (liveUpdatesEnabled && MailLiveUpdateManager.hasNotificationPermission(context)) {
+                                        if (livePrefs.masterEnabled && MailLiveUpdateManager.hasNotificationPermission(context)) {
                                             MailLiveUpdateManager.showUndoSendLiveUpdate(context, subj, endTimeMs, rem, 8)
                                         }
                                         delay(1000L)
@@ -1664,7 +1776,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                         visible = showAboutCategories,
                         messages = messages,
                         onResetCategorization = {
-                            messages = SampleMailData.initialMessages
+                            messages = SampleMailData.createInitialMessages()
                             toastHost.show(
                                 title = "Categorization Reset",
                                 icon = { SfIcon("arrow.clockwise", null, tint = colors.accent) }
@@ -1777,10 +1889,62 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                         }
                     }
 
-                    // Built-in 3D Native iOS 27 Quick Look Document Viewer (PDF, Images, Text/Code, Any File!)
+                    // Native iOS Contact Poster Sheet (`4237.webp` — opens on ANY avatar click!)
+                    ContactPosterSheet(
+                        sender = contactPosterSender,
+                        totalFromSender = contactPosterSender?.let { s -> messages.count { it.senderEmail == s.senderEmail } } ?: 0,
+                        onComposeTo = { email ->
+                            composeInitialDraft = DraftSnapshot(
+                                id = "to_${System.currentTimeMillis()}",
+                                fromAccountId = accounts.first().id,
+                                to = email,
+                                subject = "",
+                                body = ""
+                            )
+                            composeVisible = true
+                        },
+                        onToggleVip = { s ->
+                            val nextVip = !s.isVip
+                            messages = messages.map { if (it.senderEmail == s.senderEmail) it.copy(isVip = nextVip) else it }
+                            if (nextVip && vips.none { it.second == s.senderEmail }) {
+                                vips = vips + (s.senderName to s.senderEmail)
+                            }
+                            contactPosterSender = s.copy(isVip = nextVip)
+                            toastHost.show(
+                                title = if (nextVip) "Added to VIP" else "Removed from VIP",
+                                body = s.senderName,
+                                icon = { SfIcon("star.fill", null, tint = Color(0xFFFF9500)) }
+                            )
+                        },
+                        onFilterBySender = { senderName ->
+                            searchQuery = TextFieldValue(senderName)
+                            searchOpen = true
+                        },
+                        onCategorizeSender = { s -> categorizeTarget = s },
+                        onBlockSender = { s ->
+                            val nextBlock = !s.isBlocked
+                            messages = messages.map { if (it.senderEmail == s.senderEmail) it.copy(isBlocked = nextBlock) else it }
+                            toastHost.show(
+                                title = if (nextBlock) "Sender Blocked" else "Sender Unblocked",
+                                body = s.senderName,
+                                icon = { SfIcon("nosign", null, tint = colors.destructive) }
+                            )
+                        },
+                        onCopyEmail = { email ->
+                            copyTextToClipboard("Email", email)
+                            toastHost.show(
+                                title = "Email Copied",
+                                body = email,
+                                icon = { SfIcon("doc.on.doc", null, tint = colors.accent) }
+                            )
+                        },
+                        onDismiss = { contactPosterSender = null }
+                    )
+
+                    // Built-in 3D Native iOS 27 Quick Look Document Viewer (Own attachment -> Tick; Received -> Save Ring!)
                     DocumentViewerSheet(
                         request = docPreviewRequest,
-                        onDownloadLiveUpdate = { fileName -> startDownloadLiveUpdate(fileName) },
+                        onSaveToDevice = { fileName -> startDownloadLiveUpdate(fileName) },
                         onDismiss = { docPreviewRequest = null }
                     )
 

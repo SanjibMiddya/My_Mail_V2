@@ -1,6 +1,9 @@
 package com.mail.my.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -8,6 +11,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.Arrangement
@@ -29,8 +33,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kyant.capsule.ContinuousRoundedRectangle
+import com.mail.my.data.ai.SmartMailIntelligence
 import com.mail.my.data.model.MailItem
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.IosTypography
@@ -51,8 +57,6 @@ import io.github.neoruaa.glasmio.scaffold.GlasmioPageBody
 import io.github.neoruaa.glasmio.scaffold.GlasmioTitleMode
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioFlingBehavior
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioTitleTransitionState
-import io.github.neoruaa.glasmio.ui.GlasmioListRow
-import io.github.neoruaa.glasmio.ui.GlasmioPopover
 
 @Composable
 fun ThreadReaderScreen(
@@ -61,16 +65,14 @@ fun ThreadReaderScreen(
     headerPadding: PaddingValues,
     bottomPadding: Dp,
     onBindPageScroll: (ScrollableState?) -> Unit,
-    onCollapseChanged: (Float) -> Unit,
+    onBindCollapseState: (State<Float>) -> Unit,
+    onAvatarClick: (MailItem) -> Unit,
     onUnsubscribe: () -> Unit,
     onCopyOtp: (String) -> Unit,
-    onPinOtpLiveUpdate: (String) -> Unit,
+    onPinLiveUpdate: (MailItem) -> Unit,
     onPreviewAttachment: (name: String, sizeLabel: String) -> Unit,
-    onToggleVipSender: () -> Unit,
-    onCategorizeSender: () -> Unit,
     onBlockSender: () -> Unit
 ) {
-    // True vertical Up/Down slide animation matching the `^` / `v` header arrows (Flaw #5)!
     AnimatedContent(
         targetState = message,
         contentKey = { it.id },
@@ -93,13 +95,12 @@ fun ThreadReaderScreen(
             headerPadding = headerPadding,
             bottomPadding = bottomPadding,
             onBindPageScroll = onBindPageScroll,
-            onCollapseChanged = onCollapseChanged,
+            onBindCollapseState = onBindCollapseState,
+            onAvatarClick = onAvatarClick,
             onUnsubscribe = onUnsubscribe,
             onCopyOtp = onCopyOtp,
-            onPinOtpLiveUpdate = onPinOtpLiveUpdate,
+            onPinLiveUpdate = onPinLiveUpdate,
             onPreviewAttachment = onPreviewAttachment,
-            onToggleVipSender = onToggleVipSender,
-            onCategorizeSender = onCategorizeSender,
             onBlockSender = onBlockSender
         )
     }
@@ -111,32 +112,33 @@ private fun ThreadReaderBody(
     headerPadding: PaddingValues,
     bottomPadding: Dp,
     onBindPageScroll: (ScrollableState?) -> Unit,
-    onCollapseChanged: (Float) -> Unit,
+    onBindCollapseState: (State<Float>) -> Unit,
+    onAvatarClick: (MailItem) -> Unit,
     onUnsubscribe: () -> Unit,
     onCopyOtp: (String) -> Unit,
-    onPinOtpLiveUpdate: (String) -> Unit,
+    onPinLiveUpdate: (MailItem) -> Unit,
     onPreviewAttachment: (name: String, sizeLabel: String) -> Unit,
-    onToggleVipSender: () -> Unit,
-    onCategorizeSender: () -> Unit,
     onBlockSender: () -> Unit
 ) {
     val colors = GlasmioTheme.colors
     val listState = rememberLazyListState()
     val titleMotion = rememberGlasmioTitleTransitionState(listState, mode = GlasmioTitleMode.Fixed)
+    val fixedCollapse = remember { mutableFloatStateOf(1f) }
 
     DisposableEffect(listState) {
         onBindPageScroll(listState)
+        onBindCollapseState(fixedCollapse)
         onDispose { onBindPageScroll(null) }
     }
-    SideEffect { onCollapseChanged(1f) }
 
-    var showSenderPopover by remember { mutableStateOf(false) }
     var mailingBannerDismissed by remember { mutableStateOf(false) }
+    var aiSummaryOpen by remember(message.id) { mutableStateOf(false) }
+    val aiSummary = remember(message) { SmartMailIntelligence.summarizeSingleMessage(message) }
 
     val canvasBg = if (colors.isDark) Color(0xFF000000) else Color(0xFFFFFFFF)
     val bodyPadding = PaddingValues(
         top = headerPadding.calculateTopPadding() + 8.dp,
-        bottom = bottomPadding + 32.dp
+        bottom = bottomPadding + 36.dp
     )
 
     GlasmioPageBody(
@@ -151,7 +153,6 @@ private fun ThreadReaderBody(
             modifier = Modifier.fillMaxSize(),
             contentPadding = padding
         ) {
-            // 1. Blocked Sender / Mailing List Banners (`4325.jpg`, `4329.jpg`!)
             if (message.isBlocked) {
                 item(key = "blocked_banner") {
                     Row(
@@ -165,19 +166,8 @@ private fun ThreadReaderBody(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         SfIcon("nosign", null, size = 16.dp, tint = colors.destructive)
-                        Text(
-                            text = "This message is from a Blocked Sender.",
-                            style = IosTypography.footnote,
-                            color = colors.content,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = "Unblock",
-                            style = IosTypography.footnote,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.accent,
-                            modifier = Modifier.clickable(onClick = onBlockSender)
-                        )
+                        Text("This message is from a Blocked Sender.", style = IosTypography.footnote, color = colors.content, modifier = Modifier.weight(1f))
+                        Text("Unblock", style = IosTypography.footnote, fontWeight = FontWeight.SemiBold, color = colors.accent, modifier = Modifier.clickable(onClick = onBlockSender))
                     }
                 }
             }
@@ -195,20 +185,12 @@ private fun ThreadReaderBody(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         SfIcon("envelope.badge", null, size = 16.dp, tint = colors.secondaryContent)
-                        Text(
-                            text = "This message is from a mailing list.",
-                            style = IosTypography.footnote,
-                            color = colors.secondaryContent,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Text("This message is from a mailing list.", style = IosTypography.footnote, color = colors.secondaryContent, modifier = Modifier.weight(1f))
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(colors.accent.copy(alpha = 0.14f))
-                                .clickable {
-                                    onUnsubscribe()
-                                    mailingBannerDismissed = true
-                                }
+                                .clickable { onUnsubscribe(); mailingBannerDismissed = true }
                                 .padding(horizontal = 10.dp, vertical = 4.dp)
                         ) {
                             Text("Unsubscribe", style = IosTypography.caption1, fontWeight = FontWeight.SemiBold, color = colors.accent)
@@ -217,7 +199,7 @@ private fun ThreadReaderBody(
                 }
             }
 
-            // 2. iOS 27 OTP / Contextual Suggestion Card!
+            // Smart OTP / Delivery / Ticket / Bank Debit-Credit / Refund Live Update Card!
             if (!message.otpCode.isNullOrBlank()) {
                 item(key = "otp_live_card") {
                     Column(
@@ -229,23 +211,11 @@ private fun ThreadReaderBody(
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             SfIcon("key.fill", null, size = 20.dp, tint = colors.accent)
                             Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = "Verification Code · ${message.otpCode}",
-                                    style = IosTypography.headline,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.content
-                                )
-                                Text(
-                                    text = "Copy immediately or pin to Android 16 Live Updates",
-                                    style = IosTypography.caption1,
-                                    color = colors.secondaryContent
-                                )
+                                Text("Verification Code · ${message.otpCode}", style = IosTypography.headline, fontWeight = FontWeight.Bold, color = colors.content)
+                                Text(message.contextualActionSubtitle ?: "Auto-trashes after expiry · Copy or Pin Live Update", style = IosTypography.caption1, color = colors.secondaryContent)
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -258,10 +228,7 @@ private fun ThreadReaderBody(
                                     .padding(vertical = 9.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     SfIcon("doc.on.doc", null, size = 14.dp, tint = Color.White)
                                     Text("Copy ${message.otpCode}", style = IosTypography.footnote, fontWeight = FontWeight.SemiBold, color = Color.White)
                                 }
@@ -271,14 +238,11 @@ private fun ThreadReaderBody(
                                     .weight(1f)
                                     .clip(CircleShape)
                                     .background(colors.elevatedBackground)
-                                    .clickable { onPinOtpLiveUpdate(message.otpCode) }
+                                    .clickable { onPinLiveUpdate(message) }
                                     .padding(vertical = 9.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     SfIcon("bell.fill", null, size = 13.dp, tint = colors.accent)
                                     Text("Live Update", style = IosTypography.footnote, fontWeight = FontWeight.SemiBold, color = colors.accent)
                                 }
@@ -286,30 +250,92 @@ private fun ThreadReaderBody(
                         }
                     }
                 }
-            } else if (!message.contextualActionTitle.isNullOrBlank()) {
-                item(key = "context_banner") {
+            } else if (message.liveUpdateKind != null) {
+                item(key = "event_live_card") {
+                    val kind = message.liveUpdateKind
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp)
-                            .clip(ContinuousRoundedRectangle(16.dp))
-                            .background(colors.systemGray5)
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .clip(ContinuousRoundedRectangle(18.dp))
+                            .background(kind.accentColor.copy(alpha = if (colors.isDark) 0.18f else 0.11f))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        SfIcon("sparkles", null, size = 18.dp, tint = colors.accent)
+                        SfIcon(kind.sfSymbol, null, size = 20.dp, tint = kind.accentColor)
                         Column(Modifier.weight(1f)) {
-                            Text(message.contextualActionTitle, style = IosTypography.subheadline, fontWeight = FontWeight.SemiBold, color = colors.content)
+                            Text(message.contextualActionTitle ?: message.subject, style = IosTypography.subheadline, fontWeight = FontWeight.SemiBold, color = colors.content)
                             if (!message.contextualActionSubtitle.isNullOrBlank()) {
                                 Text(message.contextualActionSubtitle, style = IosTypography.caption1, color = colors.secondaryContent)
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(kind.accentColor)
+                                .clickable { onPinLiveUpdate(message) }
+                                .padding(horizontal = 11.dp, vertical = 6.dp)
+                        ) {
+                            Text("Live Update", style = IosTypography.caption1, fontWeight = FontWeight.SemiBold, color = Color.White)
+                        }
+                    }
+                }
+            }
+
+            // AI Mail Summary Card inside Reader (Feature #11)
+            item(key = "reader_ai_summary") {
+                val shape = ContinuousRoundedRectangle(16.dp)
+                val bg = if (colors.isDark) Color(0xFF151824) else Color(0xFFF3F6FC)
+                val borderCol = if (colors.isDark) Color(0xFF424A72).copy(alpha = 0.55f) else Color(0xFF007AFF).copy(alpha = 0.16f)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .clip(shape)
+                        .background(bg)
+                        .border(0.75.dp, borderCol, shape)
+                        .animateContentSize(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { aiSummaryOpen = !aiSummaryOpen }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SfIcon("sparkles", null, size = 15.dp, tint = Color(0xFFBF5AF2))
+                            Text(
+                                text = if (aiSummaryOpen) "AI Summary" else "Summarize with AI",
+                                style = IosTypography.subheadline,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.content
+                            )
+                        }
+                        SfIcon(if (aiSummaryOpen) "chevron.up" else "chevron.down", null, size = 12.dp, tint = colors.secondaryContent)
+                    }
+                    AnimatedVisibility(visible = aiSummaryOpen) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            aiSummary.bullets.forEach { b ->
+                                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("•", style = IosTypography.footnote, fontWeight = FontWeight.Bold, color = Color(0xFFBF5AF2))
+                                    Text(b, style = IosTypography.footnote, color = colors.content)
+                                }
+                            }
+                            if (!aiSummary.actionHint.isNullOrBlank()) {
+                                Text(aiSummary.actionHint, style = IosTypography.caption1, color = colors.secondaryContent, modifier = Modifier.padding(top = 3.dp))
                             }
                         }
                     }
                 }
             }
 
-            // 3. Sender Header with Native GlasmioPopover Contact Card + Subject
+            // Sender Header -> Tap Avatar or Sender Row opens full iOS Contact Poster Sheet (`4237.webp` — Feature #10!)
             item(key = "reader_subject") {
                 Column(
                     modifier = Modifier
@@ -317,62 +343,30 @@ private fun ThreadReaderBody(
                         .padding(horizontal = 18.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    GlasmioPopover(
-                        visible = showSenderPopover,
-                        onDismissRequest = { showSenderPopover = false },
-                        adaptToSheet = false,
-                        title = message.senderName,
-                        anchor = {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { showSenderPopover = true },
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier.size(40.dp).clip(CircleShape).background(message.avatarColor),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(message.initials, style = IosTypography.subheadline, fontWeight = FontWeight.Bold, color = Color.White)
-                                }
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(message.senderName, style = IosTypography.headline, fontWeight = FontWeight.SemiBold, color = colors.content)
-                                        Text(message.timestampLabel, style = IosTypography.footnote, color = colors.secondaryContent)
-                                    }
-                                    Text("Reply To: ${message.senderEmail} ›", style = IosTypography.footnote, color = colors.secondaryContent)
-                                }
-                            }
-                        }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onAvatarClick(message) },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = message.senderEmail,
-                            style = IosTypography.footnote,
-                            color = colors.secondaryContent,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                        )
-                        GlasmioListRow(
-                            title = if (message.isVip) "Remove from VIP" else "Add to VIP",
-                            systemName = "star.fill",
-                            showTopSeparator = false,
-                            onClick = { showSenderPopover = false; onToggleVipSender() }
-                        )
-                        GlasmioListRow(
-                            title = "Categorize Sender",
-                            systemName = "tray.full",
-                            onClick = { showSenderPopover = false; onCategorizeSender() }
-                        )
-                        GlasmioListRow(
-                            title = if (message.isBlocked) "Unblock Contact" else "Block Contact",
-                            systemName = "nosign",
-                            titleColor = colors.destructive,
-                            onClick = { showSenderPopover = false; onBlockSender() }
-                        )
+                        Box(
+                            modifier = Modifier.size(42.dp).clip(CircleShape).background(message.avatarColor),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(message.initials, style = IosTypography.subheadline, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(message.senderName, style = IosTypography.headline, fontWeight = FontWeight.SemiBold, color = colors.content)
+                                Text(message.timestampLabel, style = IosTypography.footnote, color = colors.secondaryContent)
+                            }
+                            Text("Reply To: ${message.senderEmail} ›", style = IosTypography.footnote, color = colors.secondaryContent)
+                        }
                     }
 
                     Text(
@@ -385,7 +379,6 @@ private fun ThreadReaderBody(
                 HorizontalDivider(Modifier.padding(horizontal = 18.dp), thickness = 0.5.dp, color = colors.separator)
             }
 
-            // 4. Attachment Card -> Triggers Live Android 16 Download Update!
             if (message.hasAttachments && !message.attachmentName.isNullOrBlank()) {
                 item(key = "reader_attachment") {
                     Row(
@@ -402,18 +395,13 @@ private fun ThreadReaderBody(
                         SfIcon("doc.text", null, size = 22.dp, tint = colors.accent)
                         Column(modifier = Modifier.weight(1f)) {
                             Text(message.attachmentName, style = IosTypography.subheadline, fontWeight = FontWeight.SemiBold, color = colors.content)
-                            Text(
-                                text = "${message.attachmentSizeLabel ?: "PDF Document"} · Tap to Quick Look",
-                                style = IosTypography.caption1,
-                                color = colors.secondaryContent
-                            )
+                            Text("${message.attachmentSizeLabel ?: "PDF Document"} · Tap to Quick Look", style = IosTypography.caption1, color = colors.secondaryContent)
                         }
                         SfIcon("chevron.right", null, size = 13.dp, tint = colors.tertiaryContent)
                     }
                 }
             }
 
-            // 5. Selectable Body (GlasmioTextSelectionHost iOS 27 Magnifier Loupe!)
             item(key = "reader_body") {
                 SelectionContainer {
                     Text(

@@ -21,7 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -61,7 +61,7 @@ fun MailboxesScreen(
     headerPadding: PaddingValues,
     bottomPadding: Dp,
     onBindPageScroll: (ScrollableState?) -> Unit,
-    onCollapseChanged: (Float) -> Unit,
+    onBindCollapseState: (State<Float>) -> Unit,
     onSelectMailbox: (title: String, filterKey: String) -> Unit,
     onOpenVipList: () -> Unit,
     onOpenAddAccount: () -> Unit
@@ -71,11 +71,11 @@ fun MailboxesScreen(
     val titleMotion = rememberGlasmioTitleTransitionState(listState, mode = GlasmioTitleMode.Large)
     val collapsedAccs = remember { mutableStateMapOf<String, Boolean>() }
 
-    DisposableEffect(listState) {
+    DisposableEffect(listState, titleMotion) {
         onBindPageScroll(listState)
+        onBindCollapseState(titleMotion.title)
         onDispose { onBindPageScroll(null) }
     }
-    SideEffect { onCollapseChanged(titleMotion.title.value) }
 
     fun smartCount(key: String): Int = when (key) {
         "all_inboxes" -> messages.count { it.folderName == "Inbox" && it.isUnread }
@@ -108,25 +108,26 @@ fun MailboxesScreen(
             contentPadding = padding,
             verticalArrangement = Arrangement.spacedBy(IosCardGroupSpacing)
         ) {
+            // Item 0 MUST be ONLY the Large Title so Glasmio's headerReached() height matches 1:1 (Flaw #7!)
             item(key = "mailboxes_large_title") {
-                Column(
+                Text(
+                    text = "Mailboxes",
+                    style = IosTypography.largeTitle,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.content,
                     modifier = Modifier
                         .fillMaxWidth()
                         .graphicsLayer { alpha = (1f - titleMotion.title.value).coerceIn(0f, 1f) }
                         .padding(horizontal = 4.dp)
-                ) {
-                    Text(
-                        text = "Mailboxes",
-                        style = IosTypography.largeTitle,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.content
-                    )
-                    Text(
-                        text = if (editMode) "Drag handles to reorder · Tap to show or hide" else "Updated Just Now",
-                        style = IosTypography.footnote,
-                        color = colors.secondaryContent
-                    )
-                }
+                )
+            }
+            item(key = "mailboxes_subtitle") {
+                Text(
+                    text = if (editMode) "Drag handles to reorder · Tap to show or hide" else "Updated Just Now",
+                    style = IosTypography.footnote,
+                    color = colors.secondaryContent,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
             }
 
             item(key = "smart_mailboxes_group") {

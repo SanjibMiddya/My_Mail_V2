@@ -7,7 +7,25 @@ import android.graphics.BitmapFactory
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import io.github.neoruaa.glasmio.glass.GlassEmphasis
+import io.github.neoruaa.glasmio.glass.GlassSurfaceStyle
+import io.github.neoruaa.glasmio.ui.GlasmioIconButton
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -71,7 +89,8 @@ import java.io.File
 data class DocumentPreviewRequest(
     val name: String,
     val sizeLabel: String,
-    val uriString: String? = null
+    val uriString: String? = null,
+    val isOwnAttachment: Boolean = false
 )
 
 private sealed interface LoadedDocContent {
@@ -162,19 +181,39 @@ private fun loadDocFromDevice(context: Context, req: DocumentPreviewRequest): Lo
  * Supports PDFs (PdfRenderer), Images (Pinch-to-Zoom), Text/Code/JSON/CSV (with iOS Magnifier Loupe),
  * and any binary file with Download (Live Update) & Open Externally!
  */
+private enum class SaveButtonPhase { IDLE, SAVING, SAVED }
+
 @Composable
 fun DocumentViewerSheet(
     request: DocumentPreviewRequest?,
-    onDownloadLiveUpdate: (String) -> Unit,
+    onSaveToDevice: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val colors = GlasmioTheme.colors
+    val scope = rememberCoroutineScope()
     var loaded by remember(request) { mutableStateOf<LoadedDocContent>(LoadedDocContent.Loading) }
+    var savePhase by remember(request) { mutableStateOf(SaveButtonPhase.IDLE) }
+    val ringProgress = remember(request) { Animatable(0f) }
+
+    val triggerSaveAnimation: () -> Unit = {
+        val req = request
+        if (req != null && savePhase == SaveButtonPhase.IDLE) {
+            savePhase = SaveButtonPhase.SAVING
+            onSaveToDevice(req.name)
+            scope.launch {
+                ringProgress.snapTo(0f)
+                ringProgress.animateTo(1f, tween(durationMillis = 1550, easing = LinearEasing))
+                savePhase = SaveButtonPhase.SAVED
+            }
+        }
+    }
 
     LaunchedEffect(request) {
         if (request == null) return@LaunchedEffect
         loaded = LoadedDocContent.Loading
+        savePhase = SaveButtonPhase.IDLE
+        ringProgress.snapTo(0f)
         loaded = withContext(Dispatchers.IO) { loadDocFromDevice(context, request) }
     }
 
@@ -190,8 +229,74 @@ fun DocumentViewerSheet(
                 },
                 actions = {
                     if (request != null) {
-                        GlasmioSheetToolbarButton(onClick = { onDownloadLiveUpdate(request.name) }) {
-                            SfIcon("arrow.down.circle", "Download", tint = colors.accent)
+                        if (request.isOwnAttachment) {
+                            // Own attached document from Compose -> Prominent blue Tick (`✓`) matching Send button!
+                            GlasmioIconButton(
+                                onClick = onDismiss,
+                                style = GlassSurfaceStyle.Navigation,
+                                emphasis = GlassEmphasis.Prominent
+                            ) {
+                                SfIcon("checkmark", "Done", size = 18.dp, tint = Color.White, weight = FontWeight.Bold)
+                            }
+                        } else {
+                            // Received mail document -> Save button with authentic iOS circular progress ring -> blue Tick!
+                            GlasmioIconButton(
+                                onClick = triggerSaveAnimation,
+                                style = GlassSurfaceStyle.Navigation,
+                                emphasis = if (savePhase == SaveButtonPhase.SAVED) GlassEmphasis.Prominent else GlassEmphasis.Regular
+                            ) {
+                                AnimatedContent(
+                                    targetState = savePhase,
+                                    transitionSpec = {
+                                        (fadeIn(tween(180)) + scaleIn(initialScale = 0.72f)) togetherWith fadeOut(tween(120))
+                                    },
+                                    label = "ios_save_ring"
+                                ) { phase ->
+                                    when (phase) {
+                                        SaveButtonPhase.IDLE -> SfIcon(
+                                            systemName = "arrow.down.to.line",
+                                            contentDescription = "Save to Device",
+                                            size = 18.dp,
+                                            tint = colors.accent
+                                        )
+                                        SaveButtonPhase.SAVING -> Box(
+                                            modifier = Modifier.size(26.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                                val stroke = 2.6.dp.toPx()
+                                                drawArc(
+                                                    color = colors.accent.copy(alpha = 0.24f),
+                                                    startAngle = -90f,
+                                                    sweepAngle = 360f,
+                                                    useCenter = false,
+                                                    style = Stroke(width = stroke, cap = StrokeCap.Round)
+                                                )
+                                                drawArc(
+                                                    color = colors.accent,
+                                                    startAngle = -90f,
+                                                    sweepAngle = 360f * ringProgress.value,
+                                                    useCenter = false,
+                                                    style = Stroke(width = stroke, cap = StrokeCap.Round)
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(ContinuousRoundedRectangle(2.dp))
+                                                    .background(colors.accent)
+                                            )
+                                        }
+                                        SaveButtonPhase.SAVED -> SfIcon(
+                                            systemName = "checkmark",
+                                            contentDescription = "Saved",
+                                            size = 18.dp,
+                                            tint = Color.White,
+                                            weight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -338,13 +443,13 @@ fun DocumentViewerSheet(
                         }
                         item {
                             GlasmioButton(
-                                onClick = { onDownloadLiveUpdate(state.name) },
+                                onClick = { triggerSaveAnimation() },
                                 modifier = Modifier.fillMaxWidth(),
                                 size = GlasmioButtonSize.Large
                             ) {
                                 SfIcon("arrow.down.circle", null, size = 18.dp)
                                 Spacer(Modifier.size(8.dp))
-                                Text("Download with Android 16 Live Update", fontWeight = FontWeight.SemiBold)
+                                Text(if (savePhase == SaveButtonPhase.SAVED) "Saved to Downloads" else "Save to Device", fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -385,10 +490,10 @@ fun DocumentViewerSheet(
                         GlasmioGroupedList {
                             if (request != null) {
                                 GlasmioListRow(
-                                    title = "Download (Live Update)",
+                                    title = "Save to Device",
                                     systemName = "arrow.down.circle",
                                     showTopSeparator = false,
-                                    onClick = { onDownloadLiveUpdate(request.name) }
+                                    onClick = { triggerSaveAnimation() }
                                 )
                             }
                             if (!request?.uriString.isNullOrBlank()) {

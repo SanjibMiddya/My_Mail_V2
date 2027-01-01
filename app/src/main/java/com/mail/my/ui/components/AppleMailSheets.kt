@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -255,11 +256,14 @@ fun RemindMeSheet(
                 }
                 item {
                     GlasmioGroupedList {
-                        GlasmioCalendarView(
-                            date = pickedDate,
-                            onDateChange = { pickedDate = it },
-                            modifier = Modifier.fillMaxWidth().padding(12.dp)
-                        )
+                        // Fixed minimum height locks 5-week & 6-week months identically -> ZERO jolt when switching months!
+                        Box(Modifier.fillMaxWidth().heightIn(min = 342.dp)) {
+                            GlasmioCalendarView(
+                                date = pickedDate,
+                                onDateChange = { pickedDate = it },
+                                modifier = Modifier.fillMaxWidth().padding(12.dp)
+                            )
+                        }
                     }
                 }
                 item {

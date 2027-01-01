@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +42,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.mail.my.data.model.DynamicTypeOptions
+import com.mail.my.data.model.LiveUpdateKind
+import com.mail.my.data.model.LiveUpdatePreferences
 import com.mail.my.data.model.ThemeMode
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.IosCardGroupSpacing
@@ -86,14 +89,14 @@ fun SettingsScreen(
     onReduceTransparencyChange: (Boolean) -> Unit,
     hdrEffects: Boolean,
     onHdrEffectsChange: (Boolean) -> Unit,
-    liveUpdatesEnabled: Boolean,
-    onLiveUpdatesEnabledChange: (Boolean) -> Unit,
-    onTestOtpLiveUpdate: () -> Unit,
-    onTestDownloadLiveUpdate: () -> Unit,
+    livePrefs: LiveUpdatePreferences,
+    onLivePrefsChange: (LiveUpdatePreferences) -> Unit,
+    onTestLiveUpdate: (LiveUpdateKind) -> Unit,
+    onTestOtpAutoTrash: () -> Unit,
     headerPadding: PaddingValues,
     bottomPadding: Dp,
     onBindPageScroll: (ScrollableState?) -> Unit,
-    onCollapseChanged: (Float) -> Unit,
+    onBindCollapseState: (State<Float>) -> Unit,
     onOpenAddAccount: () -> Unit,
     onOpenGlassStudio: () -> Unit,
     onReplayWelcome: () -> Unit
@@ -103,11 +106,11 @@ fun SettingsScreen(
     val titleMotion = rememberGlasmioTitleTransitionState(listState, mode = GlasmioTitleMode.Large)
     val shaderSupported = remember { isRuntimeShaderSupported() }
 
-    DisposableEffect(listState) {
+    DisposableEffect(listState, titleMotion) {
         onBindPageScroll(listState)
+        onBindCollapseState(titleMotion.title)
         onDispose { onBindPageScroll(null) }
     }
-    SideEffect { onCollapseChanged(titleMotion.title.value) }
 
     val bodyPadding = PaddingValues(
         start = IosPageHorizontalPadding,
@@ -217,26 +220,78 @@ fun SettingsScreen(
 
             item(key = "sec_live_updates") {
                 Column(Modifier.fillMaxWidth()) {
-                    GlasmioPreferenceGroupTitle("Android 16 Live Updates")
+                    GlasmioPreferenceGroupTitle("Android 16 Live Updates & Smart OTP")
                     GlasmioGroupedList {
                         GlasmioSwitchPreference(
                             title = { Text("Enable Live Updates") },
-                            description = "Show status-bar pills for OTP codes (with Copy button), Undo Send timers & downloads",
-                            checked = liveUpdatesEnabled,
-                            onCheckedChange = onLiveUpdatesEnabledChange,
+                            description = "Status-bar Live Update pills & lock-screen progress cards",
+                            checked = livePrefs.masterEnabled,
+                            onCheckedChange = { onLivePrefsChange(livePrefs.copy(masterEnabled = it)) },
                             showTopSeparator = false
                         )
+                        GlasmioSwitchPreference(
+                            title = { Text("Auto-Trash Expired OTP Mails") },
+                            description = "Deletes OTP emails after stated validity (or 1 hour default) with Undo Toast",
+                            checked = livePrefs.autoTrashExpiredOtp,
+                            onCheckedChange = { onLivePrefsChange(livePrefs.copy(autoTrashExpiredOtp = it)) }
+                        )
+                        GlasmioSwitchPreference(
+                            title = { Text("Delivery & Order Tracking") },
+                            checked = livePrefs.deliveryEnabled && livePrefs.masterEnabled,
+                            onCheckedChange = { onLivePrefsChange(livePrefs.copy(deliveryEnabled = it)) },
+                            isEnabled = livePrefs.masterEnabled
+                        )
+                        GlasmioSwitchPreference(
+                            title = { Text("Flight & Train Tickets") },
+                            checked = livePrefs.ticketEnabled && livePrefs.masterEnabled,
+                            onCheckedChange = { onLivePrefsChange(livePrefs.copy(ticketEnabled = it)) },
+                            isEnabled = livePrefs.masterEnabled
+                        )
+                        GlasmioSwitchPreference(
+                            title = { Text("Bank Debit, Credit & Refunds") },
+                            checked = livePrefs.financeEnabled && livePrefs.masterEnabled,
+                            onCheckedChange = { onLivePrefsChange(livePrefs.copy(financeEnabled = it)) },
+                            isEnabled = livePrefs.masterEnabled
+                        )
+                    }
+                }
+            }
+
+            item(key = "sec_live_tests") {
+                Column(Modifier.fillMaxWidth()) {
+                    GlasmioPreferenceGroupTitle("Test Live Updates Now")
+                    GlasmioGroupedList {
                         GlasmioPreferenceEntry(
-                            title = { Text("Test OTP Live Update (849206)") },
-                            description = "Posts live OTP status-bar pill with one-tap Copy button",
-                            icon = { SfIcon("key.fill", null, tint = colors.accent) },
-                            onClick = onTestOtpLiveUpdate
+                            title = { Text("Test Mixed OTP (G7@k9P) + Copy") },
+                            icon = { SfIcon("key.fill", null, tint = Color(0xFF0A84FF)) },
+                            showTopSeparator = false,
+                            onClick = { onTestLiveUpdate(LiveUpdateKind.OTP) }
                         )
                         GlasmioPreferenceEntry(
-                            title = { Text("Test Attachment Download Live Update") },
-                            description = "Posts segmented Android 16 ProgressStyle download chip",
-                            icon = { SfIcon("arrow.down.circle", null, tint = Color(0xFF5856D6)) },
-                            onClick = onTestDownloadLiveUpdate
+                            title = { Text("Test Delivery Tracking (78%)") },
+                            icon = { SfIcon("shippingbox.fill", null, tint = Color(0xFFFF9500)) },
+                            onClick = { onTestLiveUpdate(LiveUpdateKind.DELIVERY) }
+                        )
+                        GlasmioPreferenceEntry(
+                            title = { Text("Test Ticket Confirmation (CCU → SXR)") },
+                            icon = { SfIcon("airplane", null, tint = Color(0xFF5856D6)) },
+                            onClick = { onTestLiveUpdate(LiveUpdateKind.TICKET) }
+                        )
+                        GlasmioPreferenceEntry(
+                            title = { Text("Test Bank Debit (₹1,250) & Refund (₹899)") },
+                            icon = { SfIcon("creditcard.fill", null, tint = Color(0xFFFF3B30)) },
+                            onClick = { onTestLiveUpdate(LiveUpdateKind.BANK_DEBIT) }
+                        )
+                        GlasmioPreferenceEntry(
+                            title = { Text("Test Refund Credited (₹899)") },
+                            icon = { SfIcon("arrow.uturn.backward", null, tint = Color(0xFF30B0C7)) },
+                            onClick = { onTestLiveUpdate(LiveUpdateKind.REFUND) }
+                        )
+                        GlasmioPreferenceEntry(
+                            title = { Text("Simulate Expired OTP Auto-Trash") },
+                            description = "Moves expired OTP to Trash with Undo Liquid Glass Toast",
+                            icon = { SfIcon("trash.fill", null, tint = colors.destructive) },
+                            onClick = onTestOtpAutoTrash
                         )
                     }
                 }
@@ -267,7 +322,7 @@ fun SettingsScreen(
                         GlasmioPreferenceEntry(
                             title = { Text("Engine") },
                             trailingContent = {
-                                Text("Glasmio 0.1.8 · UI Freeze", style = IosTypography.body, color = colors.secondaryContent)
+                                Text("Glasmio 0.1.8 · UI Lock v2.5", style = IosTypography.body, color = colors.secondaryContent)
                             }
                         )
                     }
@@ -282,9 +337,13 @@ fun SettingsScreen(
 fun GlassMaterialStudioScreen(
     headerPadding: PaddingValues,
     bottomPadding: Dp,
-    onCollapseChanged: (Float) -> Unit
+    onBindCollapseState: (State<Float>) -> Unit
 ) {
-    SideEffect { onCollapseChanged(1f) }
+    val fixedOne = remember { mutableFloatStateOf(1f) }
+    DisposableEffect(Unit) {
+        onBindCollapseState(fixedOne)
+        onDispose {}
+    }
 
     var posX by remember { mutableFloatStateOf(0.5f) }
     var posY by remember { mutableFloatStateOf(0.32f) }
