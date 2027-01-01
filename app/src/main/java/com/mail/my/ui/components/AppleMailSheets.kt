@@ -744,21 +744,22 @@ fun ReaderReplyActionSheet(
 
                 item {
                     GlasmioGroupedList {
-                        GlasmioListRow("Remind Me", systemName = "clock", showTopSeparator = false) { onDismiss(); onRemindMe() }
-                        GlasmioListRow(if (message.isFlagged) "Unflag" else "Flag", systemName = "flag.fill") { onDismiss(); onToggleFlag() }
-                        GlasmioListRow(if (message.isUnread) "Mark as Read" else "Mark as Unread", systemName = "envelope.badge") { onDismiss(); onToggleUnread() }
+                        GlasmioListRow("Remind Me", systemName = "clock", showTopSeparator = false, onClick = { onDismiss(); onRemindMe() })
+                        GlasmioListRow(if (message.isFlagged) "Unflag" else "Flag", systemName = "flag.fill", onClick = { onDismiss(); onToggleFlag() })
+                        GlasmioListRow(if (message.isUnread) "Mark as Read" else "Mark as Unread", systemName = "envelope.badge", onClick = { onDismiss(); onToggleUnread() })
                     }
                 }
 
                 item {
                     GlasmioGroupedList {
-                        GlasmioListRow("Categorize Sender", systemName = "tray.full", showTopSeparator = false) { onDismiss(); onCategorizeSender() }
-                        GlasmioListRow("Trash Message", systemName = "trash", titleColor = colors.destructive) { onDismiss(); onTrash() }
+                        GlasmioListRow("Categorize Sender", systemName = "tray.full", showTopSeparator = false, onClick = { onDismiss(); onCategorizeSender() })
+                        GlasmioListRow("Trash Message", systemName = "trash", titleColor = colors.destructive, onClick = { onDismiss(); onTrash() })
                         GlasmioListRow(
                             title = if (message.isBlocked) "Unblock Contact" else "Block Contact",
                             systemName = "nosign",
-                            titleColor = colors.destructive
-                        ) { onDismiss(); onBlockSender() }
+                            titleColor = colors.destructive,
+                            onClick = { onDismiss(); onBlockSender() }
+                        )
                     }
                 }
             }
