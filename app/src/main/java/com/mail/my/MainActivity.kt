@@ -303,6 +303,10 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
         messages.firstOrNull { it.id == openMessageId }
     }
 
+    val navSpring = remember { spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f) }
+    val navProgAnim = remember { Animatable(if (inboxOpen) 1f else 0f) }
+    val readerProgAnim = remember { Animatable(if (openMessage != null) 1f else 0f) }
+
     val launchWelcomeReveal: (Offset) -> Unit = { origin ->
         if (!revealingWelcome) {
             inboxOpen = true
@@ -332,10 +336,6 @@ private fun MyMailV2Root(onStatusBarStyle: (isDark: Boolean) -> Unit) {
         label = "card_recession"
     )
     val safeRecession = recessionRaw.coerceIn(0f, 1f)
-
-    val navSpring = remember { spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f) }
-    val navProgAnim = remember { Animatable(if (inboxOpen) 1f else 0f) }
-    val readerProgAnim = remember { Animatable(if (openMessage != null) 1f else 0f) }
 
     LaunchedEffect(inboxOpen) {
         val target = if (inboxOpen) 1f else 0f
