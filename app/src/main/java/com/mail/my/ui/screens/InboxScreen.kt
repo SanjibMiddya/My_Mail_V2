@@ -1,24 +1,8 @@
 package com.mail.my.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,49 +12,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.AttachFile
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Campaign
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.Forum
-import androidx.compose.material.icons.rounded.Mail
-import androidx.compose.material.icons.rounded.MarkEmailRead
-import androidx.compose.material.icons.rounded.MarkEmailUnread
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.ShoppingCart
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,62 +31,54 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInWindow
-import com.mail.my.ui.shaders.rememberSearchMetaballState
-import com.mail.my.ui.shaders.liquidMetaballSearchEffect
-import com.mail.my.ui.components.LiquidThrowMenuOverlay
-import com.mail.my.ui.components.LiveAmbientGlassCard
-import com.mail.my.ui.components.GlassMailSearchDock
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.mail.my.data.model.MailCategory
 import com.mail.my.data.model.MailItem
-import com.mail.my.data.model.SearchField
-import com.mail.my.ui.components.IosLiquidGlassCircleButton
-import com.mail.my.ui.components.IosLiquidGlassMorphMenu
-import com.mail.my.ui.components.IosLiquidGlassPill
-import com.mail.my.ui.components.IosLiquidGlassSegmentedControl
-import com.mail.my.ui.components.LiquidMenuColumn
-import com.mail.my.ui.components.LiquidMenuItemSpec
-import com.mail.my.ui.components.IosProgressiveBottomBlur
-import com.mail.my.ui.components.IosProgressiveStatusBarBlur
-import com.mail.my.ui.components.IosPullToRefreshBox
-import com.mail.my.ui.components.MorphMenuAlignment
-import com.mail.my.ui.components.morphMenuAnchor
-import com.mail.my.ui.components.rememberIosMorphMenuAnchor
-import com.mail.my.ui.theme.IosFontFamily
-import com.mail.my.ui.theme.LocalAppColors
-import com.mail.my.ui.theme.LocalLiquidGlassConfig
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
+import com.mail.my.data.model.SearchScope
+import io.github.neoruaa.glasmio.core.GlasmioTheme
+import io.github.neoruaa.glasmio.core.IosTypography
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import io.github.neoruaa.glasmio.glass.GlassEmphasis
+import io.github.neoruaa.glasmio.icons.SfIcon
+import io.github.neoruaa.glasmio.scaffold.GlasmioContentUnavailableConfiguration
+import io.github.neoruaa.glasmio.scaffold.GlasmioContentUnavailableView
+import io.github.neoruaa.glasmio.scaffold.GlasmioFloatingSearch
+import io.github.neoruaa.glasmio.scaffold.GlasmioPinnedPage
+import io.github.neoruaa.glasmio.scaffold.GlasmioPullToRefreshBox
+import io.github.neoruaa.glasmio.scaffold.GlasmioTitleMode
+import io.github.neoruaa.glasmio.scaffold.rememberGlasmioFlingBehavior
+import io.github.neoruaa.glasmio.scaffold.rememberGlasmioTitleTransitionState
+import io.github.neoruaa.glasmio.ui.GlasmioButton
+import io.github.neoruaa.glasmio.ui.GlasmioButtonSize
+import io.github.neoruaa.glasmio.ui.GlasmioContextualAction
+import io.github.neoruaa.glasmio.ui.GlasmioContextualActionStyle
+import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
+import io.github.neoruaa.glasmio.ui.GlasmioIconButton
+import io.github.neoruaa.glasmio.ui.GlasmioListRow
+import io.github.neoruaa.glasmio.ui.GlasmioListSwipeActions
+import io.github.neoruaa.glasmio.ui.GlasmioMenu
+import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
+import io.github.neoruaa.glasmio.ui.GlasmioMenuSeparator
+import io.github.neoruaa.glasmio.ui.GlasmioMenuSwitchItem
+import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
+import io.github.neoruaa.glasmio.ui.GlasmioSwipeActionsConfiguration
+import io.github.neoruaa.glasmio.ui.rememberGlasmioSwipeActionsState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InboxScreen(
     title: String,
     messages: List<MailItem>,
+    isDark: Boolean,
     onBackToMailboxes: () -> Unit,
     onOpenMessage: (MailItem) -> Unit,
     onToggleRead: (String) -> Unit,
@@ -145,12 +89,10 @@ fun InboxScreen(
     onOpenSettings: () -> Unit,
     onToggleTheme: () -> Unit
 ) {
-    val colors = LocalAppColors.current
-    val glassConfig = LocalLiquidGlassConfig.current
-    val listBackdrop = rememberLayerBackdrop()
-    val screenHaze = rememberHazeState()
-    val listState = rememberLazyListState()
+    val colors = GlasmioTheme.colors
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    val swipeState = rememberGlasmioSwipeActionsState()
 
     var activeCategory by remember { mutableStateOf(MailCategory.ALL) }
     var unreadFilterOn by remember { mutableStateOf(false) }
@@ -158,784 +100,593 @@ fun InboxScreen(
     var selectMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
     var menuOpen by remember { mutableStateOf(false) }
-    var menuOverlayActive by remember { mutableStateOf(false) }
-    var menuAnchorRect by remember { mutableStateOf<Rect?>(null) }
-    var screenRootOffset by remember { mutableStateOf(Offset.Zero) }
-    val searchMetaballState = rememberSearchMetaballState()
-
     var isRefreshing by remember { mutableStateOf(false) }
-    var searchOpen by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
-    var activeSearchField by remember { mutableStateOf<SearchField?>(null) }
 
-    val showInlineTitle by remember {
-        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 72 }
+    // Native Glasmio Floating Search state
+    var searchOpen by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf(TextFieldValue("")) }
+    var searchScope by remember { mutableStateOf(SearchScope.ALL) }
+    var searchBtnBounds by remember { mutableStateOf<Rect?>(null) }
+
+    val displayed = remember(messages, activeCategory, unreadFilterOn) {
+        messages.filter { m ->
+            val catOk = activeCategory == MailCategory.ALL || m.category == activeCategory
+            val unreadOk = !unreadFilterOn || m.isUnread
+            catOk && unreadOk
+        }
     }
 
-    val displayed = remember(messages, activeCategory, unreadFilterOn, searchOpen, searchQuery, activeSearchField) {
-        if (searchOpen) {
-            val q = searchQuery.trim().lowercase()
-            if (q.isEmpty()) {
-                messages
-            } else {
-                messages.filter { m ->
-                    when (activeSearchField) {
-                        SearchField.TO -> m.toEmails.lowercase().contains(q)
-                        SearchField.FROM -> m.senderName.lowercase().contains(q) || m.senderEmail.lowercase().contains(q)
-                        SearchField.SUBJECT -> m.subject.lowercase().contains(q)
-                        SearchField.BODY -> m.body.lowercase().contains(q) || m.snippet.lowercase().contains(q)
-                        null -> m.senderName.lowercase().contains(q) ||
-                            m.senderEmail.lowercase().contains(q) ||
-                            m.toEmails.lowercase().contains(q) ||
-                            m.subject.lowercase().contains(q) ||
-                            m.body.lowercase().contains(q)
-                    }
-                }
-            }
-        } else {
-            messages.filter { m ->
-                val catOk = activeCategory == MailCategory.ALL || m.category == activeCategory
-                val unreadOk = !unreadFilterOn || m.isUnread
-                catOk && unreadOk
+    val searchMatches = remember(messages, searchQuery.text, searchScope) {
+        val q = searchQuery.text.trim().lowercase()
+        if (q.isEmpty()) emptyList()
+        else messages.filter { m ->
+            when (searchScope) {
+                SearchScope.FROM -> m.senderName.lowercase().contains(q) || m.senderEmail.lowercase().contains(q)
+                SearchScope.SUBJECT -> m.subject.lowercase().contains(q)
+                SearchScope.BODY -> m.body.lowercase().contains(q) || m.snippet.lowercase().contains(q)
+                SearchScope.ALL -> m.senderName.lowercase().contains(q) ||
+                    m.senderEmail.lowercase().contains(q) ||
+                    m.subject.lowercase().contains(q) ||
+                    m.body.lowercase().contains(q)
             }
         }
     }
 
-    val priorityItems = remember(messages) { messages.filter { it.isPriority && !it.prioritySummary.isNullOrBlank() } }
-    val bg = if (colors.isDark) Color(0xFF000000) else Color(0xFFFFFFFF)
+    val priorityItems = remember(messages) {
+        messages.filter { it.isPriority && !it.prioritySummary.isNullOrBlank() }
+    }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(bg)
-            .onGloballyPositioned { coords ->
-                val pos = coords.positionInWindow()
-                screenRootOffset = pos
-                searchMetaballState.rootOffsetInWindow = pos
-            }
-    ) {
-        // Sibling 1: Live Inbox List + Progressive Blurs wrapped in GPU AGSL `smin` Metaball Search Engine!
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .liquidMetaballSearchEffect(state = searchMetaballState, isDark = colors.isDark)
-        ) {
-        // Scrollable Inbox list captured into listBackdrop & screenHaze
-        IosPullToRefreshBox(
-            isRefreshing = isRefreshing,
-            onRefresh = {
-                scope.launch {
-                    isRefreshing = true
-                    delay(900)
-                    isRefreshing = false
-                }
-            },
-            isFullBleedUnderStatusBar = true,
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (glassConfig.needsScreenHazeSource) Modifier.hazeSource(screenHaze) else Modifier)
-                .then(if (glassConfig.needsButtonsLiveBackdrop) Modifier.layerBackdrop(listBackdrop) else Modifier)
-                .background(bg)
-        ) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    top = 104.dp,
-                    bottom = if (searchOpen) 168.dp else 118.dp
-                )
-            ) {
-                if (!searchOpen) {
-                    item(key = "large_header") {
-                        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                            Text(
-                                text = title,
-                                fontFamily = IosFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 34.sp,
-                                lineHeight = 41.sp,
-                                letterSpacing = (-0.4).sp,
-                                color = colors.label
+    val headerSubtitle = when {
+        selectMode && selectedIds.isNotEmpty() -> "${selectedIds.size} Selected"
+        isRefreshing -> "Updating…"
+        unreadFilterOn -> "Filtered by Unread"
+        else -> "Updated Just Now"
+    }
+
+    val titleMotion = rememberGlasmioTitleTransitionState(listState, mode = GlasmioTitleMode.Large)
+
+    GlasmioBackdropHost(
+        modifier = Modifier.fillMaxSize(),
+        sampledContent = { hostBackdrop ->
+            GlasmioFloatingSearch(
+                active = searchOpen,
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                onSearch = {},
+                onDismiss = {
+                    searchOpen = false
+                    searchQuery = TextFieldValue("")
+                },
+                placeholder = "Search Mail",
+                cancelLabel = "Cancel",
+                backdrop = hostBackdrop,
+                handleBack = true,
+                sourceBoundsInWindow = searchBtnBounds,
+                glassFusion = true,
+                results = { resPadding ->
+                    LazyColumn(
+                        flingBehavior = rememberGlasmioFlingBehavior(),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = resPadding.calculateTopPadding() + 12.dp,
+                            bottom = resPadding.calculateBottomPadding() + 16.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        item(key = "search_scopes") {
+                            GlasmioSegmentedControl(
+                                items = SearchScope.entries.map { it to it.label },
+                                selected = searchScope,
+                                onSelected = { searchScope = it },
+                                modifier = Modifier.fillMaxWidth()
                             )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = when {
-                                    selectMode && selectedIds.isNotEmpty() -> "${selectedIds.size} Selected"
-                                    isRefreshing -> "Updating…"
-                                    unreadFilterOn -> "Filtered by Unread"
-                                    else -> "Updated Just Now"
-                                },
-                                fontFamily = IosFontFamily,
-                                fontSize = 13.5.sp,
-                                color = colors.secondaryLabel
-                            )
+                        }
 
-                            Spacer(Modifier.height(12.dp))
-
-                            CategoryPillStrip(
-                                selected = activeCategory,
-                                onSelect = { activeCategory = it }
-                            )
-
-                            if (priorityItems.isNotEmpty() && !unreadFilterOn && (activeCategory == MailCategory.ALL || activeCategory == MailCategory.PRIMARY)) {
-                                Spacer(Modifier.height(14.dp))
-                                PriorityCard(
-                                    items = priorityItems,
-                                    expanded = priorityExpanded,
-                                    onToggleExpand = { priorityExpanded = !priorityExpanded },
-                                    onOpen = onOpenMessage
+                        if (searchMatches.isEmpty()) {
+                            item(key = "search_empty") {
+                                GlasmioContentUnavailableView(
+                                    GlasmioContentUnavailableConfiguration.search(
+                                        text = "No Results",
+                                        secondaryText = "Try searching by sender, subject, or keyword."
+                                    )
                                 )
                             }
-                            Spacer(Modifier.height(8.dp))
+                        } else {
+                            item(key = "search_results_group") {
+                                GlasmioGroupedList {
+                                    searchMatches.forEachIndexed { idx, msg ->
+                                        MailRowContent(
+                                            item = msg,
+                                            selectMode = false,
+                                            selected = false,
+                                            showTopSeparator = idx > 0,
+                                            onClick = {
+                                                searchOpen = false
+                                                searchQuery = TextFieldValue("")
+                                                onOpenMessage(msg)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
-                } else {
-                    item(key = "search_header") {
-                        Text(
-                            text = "${displayed.size} ${if (displayed.size == 1) "Result" else "Results"}",
-                            fontFamily = IosFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.5.sp,
-                            letterSpacing = 0.4.sp,
-                            color = colors.secondaryLabel,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                        )
-                    }
                 }
+            ) {
+                GlasmioPinnedPage(
+                    title = title,
+                    subtitle = headerSubtitle,
+                    scrollBarState = listState,
+                    bottomPadding = 92.dp,
+                    onNavigateBack = onBackToMailboxes,
+                    navigateBackContentDescription = "Mailboxes",
+                    collapseProgressProvider = { titleMotion.title.value },
+                    topBarBlurProgressProvider = titleMotion,
+                    actions = {
+                        GlasmioButton(
+                            onClick = {
+                                selectMode = !selectMode
+                                selectedIds = emptySet()
+                            },
+                            size = GlasmioButtonSize.Medium
+                        ) {
+                            Text(
+                                text = if (selectMode) "Done" else "Select",
+                                style = IosTypography.subheadline,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
 
-                items(displayed, key = { it.id }) { item ->
-                    AppleMailRow(
-                        item = item,
-                        selectMode = selectMode && !searchOpen,
-                        selected = item.id in selectedIds,
-                        onClick = {
-                            if (selectMode && !searchOpen) {
-                                selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id
-                            } else {
-                                onOpenMessage(item)
+                        GlasmioMenu(
+                            expanded = menuOpen,
+                            onExpandedChange = { menuOpen = it },
+                            itemCount = 5,
+                            separatorCount = 2,
+                            anchor = { open ->
+                                GlasmioIconButton(onClick = open) {
+                                    SfIcon("ellipsis", "More options")
+                                }
+                            }
+                        ) { backdrop, close ->
+                            GlasmioMenuItem(
+                                title = "Sync Mail Now",
+                                systemName = "arrow.clockwise",
+                                backdrop = backdrop,
+                                onClick = {
+                                    close()
+                                    scope.launch {
+                                        isRefreshing = true
+                                        delay(800)
+                                        isRefreshing = false
+                                    }
+                                }
+                            )
+                            GlasmioMenuItem(
+                                title = "Mark All as Read",
+                                systemName = "envelope.open",
+                                backdrop = backdrop,
+                                onClick = { close(); onMarkAllRead() }
+                            )
+                            GlasmioMenuSeparator()
+                            GlasmioMenuSwitchItem(
+                                title = "Unread Only",
+                                checked = unreadFilterOn,
+                                onCheckedChange = { unreadFilterOn = it }
+                            )
+                            GlasmioMenuSwitchItem(
+                                title = "Dark Mode",
+                                checked = isDark,
+                                onCheckedChange = { onToggleTheme() }
+                            )
+                            GlasmioMenuSeparator()
+                            GlasmioMenuItem(
+                                title = "Settings",
+                                systemName = "gearshape",
+                                backdrop = backdrop,
+                                onClick = { close(); onOpenSettings() }
+                            )
+                        }
+                    }
+                ) { contentPadding ->
+                    GlasmioPullToRefreshBox(
+                        isRefreshing = isRefreshing,
+                        onRefresh = {
+                            scope.launch {
+                                isRefreshing = true
+                                delay(850)
+                                isRefreshing = false
                             }
                         },
-                        onToggleRead = { onToggleRead(item.id) },
-                        onTrash = { onTrash(item.id) }
-                    )
-                }
-            }
-        }
-
-        if (glassConfig.needsScreenHazeSource) {
-            IosProgressiveStatusBarBlur(hazeState = screenHaze, modifier = Modifier.align(Alignment.TopCenter))
-            IosProgressiveBottomBlur(hazeState = screenHaze, modifier = Modifier.align(Alignment.BottomCenter))
-        }
-        }
-        // Sibling 2: Floating Liquid Glass Chrome + Foreground Search Content (OUTSIDE metaball & backdrop!)
-
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            IosLiquidGlassCircleButton(
-                icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                contentDescription = "Mailboxes",
-                onClick = {
-                    if (searchOpen) {
-                        searchOpen = false
-                        searchQuery = ""
-                        activeSearchField = null
-                    } else {
-                        onBackToMailboxes()
-                    }
-                },
-                backdrop = listBackdrop,
-                hazeState = screenHaze,
-                size = 40.dp,
-                iconSize = 24.dp,
-                iconTint = colors.label
-            )
-
-            if (showInlineTitle || searchOpen) {
-                Text(
-                    text = if (searchOpen) "Search" else title,
-                    fontFamily = IosFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 17.sp,
-                    letterSpacing = (-0.41).sp,
-                    color = colors.label
-                )
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IosLiquidGlassPill(
-                    backdrop = listBackdrop,
-                    hazeState = screenHaze,
-                    height = 40.dp,
-                    cornerRadius = 20.dp,
-                    onClick = {
-                        if (searchOpen) {
-                            searchOpen = false
-                            searchQuery = ""
-                            activeSearchField = null
-                        } else {
-                            selectMode = !selectMode
-                            selectedIds = emptySet()
-                        }
-                    }
-                ) {
-                    Text(
-                        text = if (searchOpen || selectMode) "Done" else "Select",
-                        fontFamily = IosFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp,
-                        color = colors.label
-                    )
-                }
-
-                if (!searchOpen) {
-                    IosLiquidGlassCircleButton(
-                        icon = Icons.Rounded.MoreHoriz,
-                        contentDescription = "More options",
-                        onClick = { menuOpen = true },
-                        modifier = Modifier
-                            .onGloballyPositioned { coords -> menuAnchorRect = coords.boundsInWindow() }
-                            .graphicsLayer { alpha = if (menuOpen || menuOverlayActive) 0f else 1f },
-                        backdrop = listBackdrop,
-                        hazeState = screenHaze,
-                        size = 40.dp,
-                        iconSize = 21.dp,
-                        iconTint = colors.label
-                    )
-                }
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (selectMode && !searchOpen) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    IosLiquidGlassPill(
-                        modifier = Modifier.weight(1f),
-                        backdrop = listBackdrop,
-                        hazeState = screenHaze,
-                        height = 44.dp,
-                        onClick = {
-                            selectedIds.forEach { onToggleRead(it) }
-                            selectMode = false
-                            selectedIds = emptySet()
-                        }
+                        modifier = Modifier.fillMaxSize(),
+                        indicatorPadding = PaddingValues(top = contentPadding.calculateTopPadding())
                     ) {
-                        Text("Mark Read", fontFamily = IosFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, color = colors.blue)
-                    }
-                    IosLiquidGlassPill(
-                        modifier = Modifier.weight(1f),
-                        backdrop = listBackdrop,
-                        hazeState = screenHaze,
-                        height = 44.dp,
-                        onClick = {
-                            selectedIds.forEach { onToggleFlag(it) }
-                            selectMode = false
-                            selectedIds = emptySet()
-                        }
-                    ) {
-                        Text("Flag", fontFamily = IosFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, color = colors.orange)
-                    }
-                    IosLiquidGlassPill(
-                        modifier = Modifier.weight(1f),
-                        backdrop = listBackdrop,
-                        hazeState = screenHaze,
-                        height = 44.dp,
-                        surfaceColor = Color(0xFFFF3B30).copy(alpha = 0.85f),
-                        onClick = {
-                            selectedIds.forEach { onTrash(it) }
-                            selectMode = false
-                            selectedIds = emptySet()
-                        }
-                    ) {
-                        Text("Trash", fontFamily = IosFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, color = Color.White)
-                    }
-                }
-            } else {
-                GlassMailSearchDock(
-                    searchOpen = searchOpen,
-                    searchQuery = searchQuery,
-                    activeSearchField = activeSearchField,
-                    results = displayed,
-                    unreadFilterOn = unreadFilterOn,
-                    metaballState = searchMetaballState,
-                    backdrop = listBackdrop,
-                    hazeState = screenHaze,
-                    onToggleUnreadFilter = { unreadFilterOn = !unreadFilterOn },
-                    onOpenSearch = { searchOpen = true },
-                    onCloseSearch = {
-                        searchOpen = false
-                        searchQuery = ""
-                        activeSearchField = null
-                    },
-                    onQueryChange = { searchQuery = it },
-                    onSelectField = { activeSearchField = it },
-                    onOpenMessage = { msg ->
-                        searchOpen = false
-                        searchQuery = ""
-                        activeSearchField = null
-                        onOpenMessage(msg)
-                    },
-                    onCompose = onCompose
-                )
-            }
-        }
-
-        // Sibling 3: True `8715.mp4` Two-Spring Liquid Throw Menu Overlay (ZERO ••• ghost!)
-        LiquidThrowMenuOverlay(
-            expanded = menuOpen,
-            anchorRectInRoot = menuAnchorRect,
-            rootOffsetInWindow = screenRootOffset,
-            backdrop = listBackdrop,
-            onDismiss = { menuOpen = false },
-            onOverlayActiveChange = { menuOverlayActive = it }
-        ) {
-            LiquidMenuColumn(
-                items = listOf(
-                    LiquidMenuItemSpec(Icons.Rounded.Refresh, "Sync Mail Now") {
-                        menuOpen = false
-                        scope.launch {
-                            isRefreshing = true
-                            delay(800)
-                            isRefreshing = false
-                        }
-                    },
-                    LiquidMenuItemSpec(Icons.Rounded.MarkEmailRead, "Mark All as Read") {
-                        menuOpen = false
-                        onMarkAllRead()
-                    },
-                    LiquidMenuItemSpec(
-                        icon = Icons.Rounded.FilterList,
-                        label = "Quick View",
-                        subItems = listOf(
-                            LiquidMenuItemSpec(Icons.Rounded.Mail, "All Mail") {
-                                menuOpen = false
-                                activeCategory = MailCategory.ALL
-                                unreadFilterOn = false
-                            },
-                            LiquidMenuItemSpec(Icons.Rounded.MarkEmailUnread, "Unread Only") {
-                                menuOpen = false
-                                unreadFilterOn = true
-                            },
-                            LiquidMenuItemSpec(Icons.Rounded.Person, "Primary") {
-                                menuOpen = false
-                                activeCategory = MailCategory.PRIMARY
-                                unreadFilterOn = false
+                        LazyColumn(
+                            state = listState,
+                            flingBehavior = rememberGlasmioFlingBehavior(),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = contentPadding,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            item(key = "inbox_large_title") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .graphicsLayer { alpha = (1f - titleMotion.title.value).coerceIn(0f, 1f) }
+                                        .padding(horizontal = 4.dp)
+                                ) {
+                                    Text(
+                                        text = title,
+                                        style = IosTypography.largeTitle,
+                                        color = colors.content
+                                    )
+                                    Text(
+                                        text = headerSubtitle,
+                                        style = IosTypography.footnote,
+                                        color = colors.secondaryContent
+                                    )
+                                }
                             }
-                        )
-                    ),
-                    LiquidMenuItemSpec(Icons.Rounded.AutoAwesome, "Switch Theme") {
-                        menuOpen = false
-                        onToggleTheme()
-                    },
-                    LiquidMenuItemSpec(Icons.Rounded.Settings, "Settings", dividerBefore = true) {
-                        menuOpen = false
-                        onOpenSettings()
-                    }
-                )
-            )
-        }
-    }
-}
 
-@Composable
-private fun CategoryPillStrip(
-    selected: MailCategory,
-    onSelect: (MailCategory) -> Unit
-) {
-    val colors = LocalAppColors.current
-    val haptic = LocalHapticFeedback.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        MailCategory.entries.forEach { cat ->
-            val active = selected == cat
-            val weightAnim by animateFloatAsState(
-                targetValue = if (active) 2.35f else 1f,
-                animationSpec = spring(dampingRatio = 0.80f, stiffness = 380f),
-                label = "cat_w_${cat.name}"
-            )
-            val bgAnim by animateColorAsState(
-                targetValue = when {
-                    active && cat == MailCategory.ALL -> colors.label
-                    active -> cat.tint
-                    colors.isDark -> Color(0xFF1C1C1E)
-                    else -> Color(0xFFE5E5EA)
-                },
-                label = "cat_bg_${cat.name}"
-            )
-            val fg = when {
-                active && cat == MailCategory.ALL -> if (colors.isDark) Color.Black else Color.White
-                active -> Color.White
-                else -> colors.secondaryLabel
+                            item(key = "category_segments") {
+                                GlasmioSegmentedControl(
+                                    items = MailCategory.entries.map { it to it.label },
+                                    selected = activeCategory,
+                                    onSelected = { activeCategory = it },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+
+                            if (priorityItems.isNotEmpty() && !unreadFilterOn && (activeCategory == MailCategory.ALL || activeCategory == MailCategory.PRIMARY)) {
+                                item(key = "priority_summary") {
+                                    CleanPriorityCard(
+                                        items = priorityItems,
+                                        expanded = priorityExpanded,
+                                        onToggleExpand = { priorityExpanded = !priorityExpanded },
+                                        onOpen = onOpenMessage
+                                    )
+                                }
+                            }
+
+                            if (displayed.isEmpty()) {
+                                item(key = "empty_inbox") {
+                                    GlasmioContentUnavailableView(
+                                        GlasmioContentUnavailableConfiguration.empty(
+                                            text = "No Messages",
+                                            secondaryText = if (unreadFilterOn) "You have no unread messages." else "This mailbox is empty.",
+                                            systemName = "tray"
+                                        )
+                                    )
+                                }
+                            } else {
+                                item(key = "messages_card") {
+                                    GlasmioGroupedList {
+                                        displayed.forEachIndexed { idx, msg ->
+                                            GlasmioListSwipeActions(
+                                                state = swipeState,
+                                                enabled = !selectMode,
+                                                leadingSwipeActions = GlasmioSwipeActionsConfiguration(
+                                                    actions = listOf(
+                                                        GlasmioContextualAction(
+                                                            title = if (msg.isUnread) "Read" else "Unread",
+                                                            systemName = if (msg.isUnread) "envelope.open" else "envelope.badge",
+                                                            backgroundColor = colors.accent
+                                                        ) { onToggleRead(msg.id) }
+                                                    ),
+                                                    performsFirstActionWithFullSwipe = true
+                                                ),
+                                                trailingSwipeActions = GlasmioSwipeActionsConfiguration(
+                                                    actions = listOf(
+                                                        GlasmioContextualAction(
+                                                            title = "Trash",
+                                                            style = GlasmioContextualActionStyle.Destructive,
+                                                            systemName = "trash.fill",
+                                                            backgroundColor = colors.destructive
+                                                        ) { onTrash(msg.id) },
+                                                        GlasmioContextualAction(
+                                                            title = if (msg.isFlagged) "Unflag" else "Flag",
+                                                            systemName = "flag.fill",
+                                                            backgroundColor = Color(0xFFFF9500)
+                                                        ) { onToggleFlag(msg.id) }
+                                                    ),
+                                                    performsFirstActionWithFullSwipe = true
+                                                )
+                                            ) {
+                                                MailRowContent(
+                                                    item = msg,
+                                                    selectMode = selectMode,
+                                                    selected = msg.id in selectedIds,
+                                                    showTopSeparator = idx > 0,
+                                                    onClick = {
+                                                        if (selectMode) {
+                                                            selectedIds = if (msg.id in selectedIds) selectedIds - msg.id else selectedIds + msg.id
+                                                        } else {
+                                                            onOpenMessage(msg)
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
+        },
+        overlayContent = { hostBackdrop ->
+            if (!searchOpen) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    if (selectMode) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            GlasmioButton(
+                                onClick = {
+                                    selectedIds.forEach { onToggleRead(it) }
+                                    selectMode = false
+                                    selectedIds = emptySet()
+                                },
+                                modifier = Modifier.weight(1f),
+                                backdrop = hostBackdrop,
+                                enabled = selectedIds.isNotEmpty()
+                            ) { Text("Mark Read") }
 
-            Row(
-                modifier = Modifier
-                    .weight(weightAnim)
-                    .height(40.dp)
-                    .clip(CircleShape)
-                    .background(bgAnim)
-                    .clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSelect(cat)
+                            GlasmioButton(
+                                onClick = {
+                                    selectedIds.forEach { onToggleFlag(it) }
+                                    selectMode = false
+                                    selectedIds = emptySet()
+                                },
+                                modifier = Modifier.weight(1f),
+                                backdrop = hostBackdrop,
+                                enabled = selectedIds.isNotEmpty()
+                            ) { Text("Flag") }
+
+                            GlasmioButton(
+                                onClick = {
+                                    selectedIds.forEach { onTrash(it) }
+                                    selectMode = false
+                                    selectedIds = emptySet()
+                                },
+                                modifier = Modifier.weight(1f),
+                                backdrop = hostBackdrop,
+                                destructive = true,
+                                enabled = selectedIds.isNotEmpty()
+                            ) { Text("Trash") }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            GlasmioIconButton(
+                                onClick = { unreadFilterOn = !unreadFilterOn },
+                                backdrop = hostBackdrop,
+                                emphasis = if (unreadFilterOn) GlassEmphasis.Prominent else GlassEmphasis.Regular
+                            ) {
+                                SfIcon(
+                                    systemName = "line.3.horizontal.decrease",
+                                    contentDescription = "Filter unread",
+                                    tint = if (unreadFilterOn) Color.White else colors.content
+                                )
+                            }
+
+                            GlasmioButton(
+                                onClick = { searchOpen = true },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .onGloballyPositioned { searchBtnBounds = it.boundsInWindow() },
+                                backdrop = hostBackdrop
+                            ) {
+                                SfIcon(
+                                    systemName = "magnifyingglass",
+                                    contentDescription = null,
+                                    size = 16.dp,
+                                    tint = colors.secondaryContent
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Search",
+                                    style = IosTypography.body,
+                                    color = colors.secondaryContent
+                                )
+                            }
+
+                            GlasmioIconButton(
+                                onClick = onCompose,
+                                backdrop = hostBackdrop
+                            ) {
+                                SfIcon("square.and.pencil", "Compose")
+                            }
+                        }
                     }
-                    .padding(horizontal = if (active) 12.dp else 0.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Icon(
-                    imageVector = categoryIcon(cat),
-                    contentDescription = cat.label,
-                    tint = fg,
-                    modifier = Modifier.size(17.dp)
-                )
-                if (active) {
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = cat.label,
-                        fontFamily = IosFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.5.sp,
-                        color = fg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
         }
-    }
-}
-
-private fun categoryIcon(cat: MailCategory): ImageVector = when (cat) {
-    MailCategory.ALL -> Icons.Rounded.Mail
-    MailCategory.PRIMARY -> Icons.Rounded.Person
-    MailCategory.TRANSACTIONS -> Icons.Rounded.ShoppingCart
-    MailCategory.UPDATES -> Icons.Rounded.Forum
-    MailCategory.PROMOTIONS -> Icons.Rounded.Campaign
+    )
 }
 
 @Composable
-private fun PriorityCard(
+private fun CleanPriorityCard(
     items: List<MailItem>,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
     onOpen: (MailItem) -> Unit
 ) {
-    val colors = LocalAppColors.current
-
-    LiveAmbientGlassCard(
-        modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 26.dp
-    ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(15.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onToggleExpand),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color(0xFFBF5AF2), modifier = Modifier.size(16.dp))
-                Text(
-                    text = "PRIORITY · ${items.size}",
-                    fontFamily = IosFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 12.sp,
-                    letterSpacing = 0.8.sp,
-                    color = colors.secondaryLabel
+    val colors = GlasmioTheme.colors
+    GlasmioGroupedList {
+        GlasmioListRow(
+            title = "Priority · ${items.size}",
+            systemName = "sparkles",
+            showTopSeparator = false,
+            onClick = onToggleExpand,
+            trailing = {
+                SfIcon(
+                    systemName = if (expanded) "chevron.left" else "chevron.right",
+                    contentDescription = null,
+                    size = 13.dp,
+                    tint = colors.secondaryContent
                 )
             }
-            Icon(
-                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                contentDescription = null,
-                tint = colors.secondaryLabel,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-
+        )
         AnimatedVisibility(visible = expanded) {
-            Column(
-                modifier = Modifier.padding(top = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 items.forEach { pm ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpen(pm) },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier.size(36.dp).clip(CircleShape).background(pm.avatarColor),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(pm.initials, fontFamily = IosFontFamily, fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = Color.White)
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = pm.senderName,
-                                fontFamily = IosFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.5.sp,
-                                color = colors.label,
-                                maxLines = 1
-                            )
-                            Text(
-                                text = pm.prioritySummary ?: pm.snippet,
-                                fontFamily = IosFontFamily,
-                                fontSize = 13.5.sp,
-                                lineHeight = 18.sp,
-                                color = colors.secondaryLabel,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                    GlasmioListRow(
+                        title = pm.senderName,
+                        subtitle = pm.prioritySummary ?: pm.snippet,
+                        leading = {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(pm.avatarColor),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = pm.initials,
+                                    style = IosTypography.footnote,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        },
+                        onClick = { onOpen(pm) }
+                    )
                 }
             }
         }
-    }
     }
 }
 
 @Composable
-private fun AppleMailRow(
+private fun MailRowContent(
     item: MailItem,
     selectMode: Boolean,
     selected: Boolean,
-    onClick: () -> Unit,
-    onToggleRead: () -> Unit,
-    onTrash: () -> Unit
+    showTopSeparator: Boolean,
+    onClick: () -> Unit
 ) {
-    val colors = LocalAppColors.current
-    val haptic = LocalHapticFeedback.current
-    val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
-    val offsetX = remember { Animatable(0f) }
-    val thresholdPx = with(density) { 108.dp.toPx() }
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-
-    val rowBg = when {
-        selected -> colors.blue.copy(alpha = if (colors.isDark) 0.16f else 0.10f)
-        pressed -> if (colors.isDark) Color(0xFF2C2C2E) else Color(0xFFE5E5EA)
-        colors.isDark -> Color(0xFF000000)
-        else -> Color(0xFFFFFFFF)
-    }
-
-    Box(modifier = Modifier.fillMaxWidth()) {
-        if (offsetX.value > 4f) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(Color(0xFF0A84FF))
-                    .padding(start = 22.dp),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                Icon(
-                    imageVector = if (item.isUnread) Icons.Rounded.MarkEmailRead else Icons.Rounded.MarkEmailUnread,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-        } else if (offsetX.value < -4f) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(Color(0xFFFF3B30))
-                    .padding(end = 22.dp),
-                contentAlignment = Alignment.CenterEnd
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
-                .background(rowBg)
-                .pointerInput(selectMode, item.id) {
-                    if (selectMode) return@pointerInput
-                    detectHorizontalDragGestures(
-                        onHorizontalDrag = { _, delta ->
-                            val next = (offsetX.value + delta).coerceIn(-thresholdPx * 1.4f, thresholdPx * 1.4f)
-                            scope.launch { offsetX.snapTo(next) }
-                        },
-                        onDragEnd = {
-                            val cur = offsetX.value
-                            scope.launch {
-                                when {
-                                    cur >= thresholdPx -> {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onToggleRead()
-                                    }
-                                    cur <= -thresholdPx -> {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onTrash()
-                                    }
-                                }
-                                offsetX.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 400f))
-                            }
-                        },
-                        onDragCancel = {
-                            scope.launch { offsetX.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 400f)) }
-                        }
-                    )
-                }
-                .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = 16.dp, top = 11.dp, bottom = 11.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                Box(
-                    modifier = Modifier.width(20.dp).padding(top = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (selectMode) {
-                        Box(
-                            modifier = Modifier
-                                .size(20.dp)
-                                .clip(CircleShape)
-                                .background(if (selected) colors.blue else Color.Transparent)
-                                .border(1.5.dp, if (selected) colors.blue else colors.tertiaryLabel, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (selected) {
-                                Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-                            }
-                        }
-                    } else if (item.isUnread) {
-                        Box(Modifier.size(10.dp).clip(CircleShape).background(colors.blue))
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .padding(top = 2.dp, end = 11.dp)
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(item.avatarColor),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = item.initials,
-                        fontFamily = IosFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.5.sp,
-                        color = Color.White
-                    )
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = item.senderName,
-                            fontFamily = IosFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 17.sp,
-                            lineHeight = 22.sp,
-                            letterSpacing = (-0.41).sp,
-                            color = colors.label,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            if (item.isFlagged) {
-                                Icon(Icons.Rounded.Flag, contentDescription = null, tint = Color(0xFFFF9F0A), modifier = Modifier.size(13.dp))
-                            }
-                            if (item.hasAttachments) {
-                                Icon(Icons.Rounded.AttachFile, contentDescription = null, tint = colors.tertiaryLabel, modifier = Modifier.size(14.dp))
-                            }
-                            Text(
-                                text = item.timestampLabel,
-                                fontFamily = IosFontFamily,
-                                fontSize = 14.5.sp,
-                                color = colors.secondaryLabel
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = colors.quaternaryLabel,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = item.subject,
-                        fontFamily = IosFontFamily,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 15.sp,
-                        lineHeight = 20.sp,
-                        letterSpacing = (-0.24).sp,
-                        color = colors.label,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = item.snippet,
-                        fontFamily = IosFontFamily,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 15.sp,
-                        lineHeight = 20.sp,
-                        letterSpacing = (-0.24).sp,
-                        color = colors.secondaryLabel,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
+    val colors = GlasmioTheme.colors
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (showTopSeparator) {
             HorizontalDivider(
-                modifier = Modifier.padding(start = 32.dp),
+                modifier = Modifier.padding(start = 68.dp),
                 thickness = 0.5.dp,
                 color = colors.separator
             )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .size(40.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (selectMode) {
+                    SfIcon(
+                        systemName = if (selected) "checkmark.circle.fill" else "circle",
+                        contentDescription = null,
+                        size = 24.dp,
+                        tint = if (selected) colors.accent else colors.secondaryContent
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(item.avatarColor),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = item.initials,
+                            style = IosTypography.subheadline,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                    }
+                    if (item.isUnread) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(colors.accent)
+                        )
+                    }
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = item.senderName,
+                        style = IosTypography.headline,
+                        fontWeight = if (item.isUnread) FontWeight.Bold else FontWeight.SemiBold,
+                        color = colors.content,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (item.hasAttachments) {
+                            SfIcon("paperclip", null, size = 13.dp, tint = colors.secondaryContent)
+                        }
+                        if (item.isFlagged) {
+                            SfIcon("flag.fill", null, size = 13.dp, tint = Color(0xFFFF9500))
+                        }
+                        Text(
+                            text = item.timestampLabel,
+                            style = IosTypography.footnote,
+                            color = colors.secondaryContent
+                        )
+                        SfIcon("chevron.right", null, size = 11.dp, tint = colors.tertiaryContent)
+                    }
+                }
+
+                Text(
+                    text = item.subject,
+                    style = IosTypography.subheadline,
+                    fontWeight = if (item.isUnread) FontWeight.SemiBold else FontWeight.Medium,
+                    color = colors.content,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Text(
+                    text = item.snippet,
+                    style = IosTypography.subheadline,
+                    color = colors.secondaryContent,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

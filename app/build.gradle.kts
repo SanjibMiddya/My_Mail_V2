@@ -4,9 +4,9 @@ plugins {
 }
 
 kotlin {
-    jvmToolchain(17)
+    jvmToolchain(21)
     compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
     }
 }
 
@@ -16,10 +16,10 @@ android {
 
     defaultConfig {
         applicationId = "com.mail.my"
-        minSdk = 26
+        minSdk = 31
         targetSdk = 37
-        versionCode = 207
-        versionName = "2.0.7-build3-sdf"
+        versionCode = 300
+        versionName = "2.1.0-glasmio"
     }
 
     signingConfigs {
@@ -56,8 +56,8 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
 
     buildFeatures {
@@ -88,6 +88,8 @@ android {
 }
 
 dependencies {
+    implementation("io.github.neoruaa.glasmio:glasmio-scaffold:0.1.8")
+    implementation("io.github.neoruaa.glasmio:glasmio-preference:0.1.8")
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
@@ -104,11 +106,6 @@ dependencies {
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
 
     // True 120Hz Optical Liquid Glass Engines
-    implementation("io.github.kyant0:backdrop:2.0.1")
-    implementation("dev.chrisbanes.haze:haze:2.1.0")
-    implementation("dev.chrisbanes.haze:haze-glass:2.1.0")
-    implementation("dev.chrisbanes.haze:haze-blur:2.1.0")
-    implementation("dev.chrisbanes.haze:haze-blur-materials:2.1.0")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }

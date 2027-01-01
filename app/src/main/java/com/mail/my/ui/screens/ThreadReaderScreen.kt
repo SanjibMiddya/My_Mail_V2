@@ -4,27 +4,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.Reply
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,24 +24,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.mail.my.data.model.MailItem
-import com.mail.my.ui.components.Ios26AlertAction
-import com.mail.my.ui.components.Ios26AlertActionRole
-import com.mail.my.ui.components.Ios26LiquidGlassAlert
-import com.mail.my.ui.components.IosLiquidGlassCircleButton
-import com.mail.my.ui.components.IosLiquidGlassPill
-import com.mail.my.ui.components.IosProgressiveBottomBlur
-import com.mail.my.ui.components.IosProgressiveStatusBarBlur
-import com.mail.my.ui.theme.IosFontFamily
-import com.mail.my.ui.theme.LocalAppColors
-import com.mail.my.ui.theme.LocalLiquidGlassConfig
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
+import io.github.neoruaa.glasmio.core.GlasmioTheme
+import io.github.neoruaa.glasmio.core.IosTypography
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import io.github.neoruaa.glasmio.icons.SfIcon
+import io.github.neoruaa.glasmio.scaffold.GlasmioPinnedListPage
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
+import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
+import io.github.neoruaa.glasmio.ui.GlasmioBottomToolbar
+import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
+import io.github.neoruaa.glasmio.ui.GlasmioIconButton
+import io.github.neoruaa.glasmio.ui.GlasmioListRow
 
 @Composable
 fun ThreadReaderScreen(
@@ -63,217 +47,164 @@ fun ThreadReaderScreen(
     onToggleFlag: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val colors = LocalAppColors.current
-    val glassConfig = LocalLiquidGlassConfig.current
-    val readerBackdrop = rememberLayerBackdrop()
-    val screenHaze = rememberHazeState()
-    val scrollState = rememberScrollState()
-    var confirmDelete by remember { mutableStateOf(false) }
+    val colors = GlasmioTheme.colors
+    val listState = rememberLazyListState()
+    var confirmTrash by remember { mutableStateOf(false) }
 
-    val bg = if (colors.isDark) Color(0xFF000000) else Color(0xFFFFFFFF)
-
-    Box(modifier = Modifier.fillMaxSize().background(bg)) {
-        // Sibling 1: Scrollable Email Body captured for Backdrop & Haze
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (glassConfig.needsScreenHazeSource) Modifier.hazeSource(screenHaze) else Modifier)
-                .then(if (glassConfig.needsButtonsLiveBackdrop) Modifier.layerBackdrop(readerBackdrop) else Modifier)
-                .background(bg)
-                .verticalScroll(scrollState)
-                .padding(top = 104.dp, bottom = 112.dp, start = 18.dp, end = 18.dp)
-        ) {
-            Text(
-                text = message.subject,
-                fontFamily = IosFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 23.sp,
-                lineHeight = 29.sp,
-                letterSpacing = (-0.4).sp,
-                color = colors.label
-            )
-
-            Spacer(Modifier.height(16.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    modifier = Modifier.size(44.dp).clip(CircleShape).background(message.avatarColor),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = message.initials,
-                        fontFamily = IosFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 16.sp,
-                        color = Color.White
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = message.senderName,
-                            fontFamily = IosFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 16.5.sp,
-                            color = colors.label,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = message.timestampLabel,
-                            fontFamily = IosFontFamily,
-                            fontSize = 13.5.sp,
-                            color = colors.secondaryLabel
+    GlasmioBackdropHost(
+        modifier = Modifier.fillMaxSize(),
+        sampledContent = {
+            GlasmioPinnedListPage(
+                title = message.senderName,
+                subtitle = message.timestampLabel,
+                showsLargeTitle = false,
+                listState = listState,
+                bottomPadding = 96.dp,
+                onNavigateBack = onBack,
+                navigateBackContentDescription = "Inbox",
+                actions = {
+                    GlasmioIconButton(onClick = onToggleFlag) {
+                        SfIcon(
+                            systemName = if (message.isFlagged) "flag.fill" else "flag",
+                            contentDescription = "Flag",
+                            tint = if (message.isFlagged) Color(0xFFFF9500) else colors.content
                         )
                     }
-                    Text(
-                        text = "To: ${message.toEmails}",
-                        fontFamily = IosFontFamily,
-                        fontSize = 13.5.sp,
-                        color = colors.secondaryLabel,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
-            Spacer(Modifier.height(18.dp))
-
-            Text(
-                text = message.body,
-                fontFamily = IosFontFamily,
-                fontSize = 16.5.sp,
-                lineHeight = 25.sp,
-                color = colors.label
-            )
-        }
-
-        // Sibling 2: Progressive Blurs + Floating Liquid Glass Chrome (OUTSIDE layerBackdrop!)
-        if (glassConfig.needsScreenHazeSource) {
-            IosProgressiveStatusBarBlur(hazeState = screenHaze, modifier = Modifier.align(Alignment.TopCenter))
-            IosProgressiveBottomBlur(hazeState = screenHaze, modifier = Modifier.align(Alignment.BottomCenter))
-        }
-
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            IosLiquidGlassCircleButton(
-                icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                contentDescription = "Back",
-                onClick = onBack,
-                backdrop = readerBackdrop,
-                hazeState = screenHaze,
-                size = 40.dp,
-                iconSize = 24.dp,
-                iconTint = colors.label
-            )
-
-            IosLiquidGlassCircleButton(
-                icon = Icons.Rounded.Flag,
-                contentDescription = "Flag",
-                onClick = onToggleFlag,
-                backdrop = readerBackdrop,
-                hazeState = screenHaze,
-                size = 40.dp,
-                iconSize = 19.dp,
-                iconTint = if (message.isFlagged) Color(0xFFFF9F0A) else colors.label
-            )
-        }
-
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            IosLiquidGlassPill(
-                backdrop = readerBackdrop,
-                hazeState = screenHaze,
-                height = 46.dp,
-                cornerRadius = 23.dp,
-                contentPadding = PaddingValues(horizontal = 10.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                ) {
-                    IosLiquidGlassCircleButton(
-                        icon = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Delete",
-                        onClick = { confirmDelete = true },
-                        size = 36.dp,
-                        iconSize = 20.dp,
-                        iconTint = Color(0xFFFF3B30),
-                        elevation = 0.dp
-                    )
-                    IosLiquidGlassCircleButton(
-                        icon = Icons.Rounded.Folder,
-                        contentDescription = "Move",
-                        onClick = onBack,
-                        size = 36.dp,
-                        iconSize = 20.dp,
-                        iconTint = colors.label,
-                        elevation = 0.dp
-                    )
-                    IosLiquidGlassCircleButton(
-                        icon = Icons.AutoMirrored.Rounded.Reply,
-                        contentDescription = "Reply",
+                item(key = "reader_subject_header") {
+                    GlasmioGroupedList {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = message.subject,
+                                style = IosTypography.title2,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.content
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(message.avatarColor),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = message.initials,
+                                        style = IosTypography.subheadline,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = message.senderName,
+                                        style = IosTypography.headline,
+                                        color = colors.content
+                                    )
+                                    Text(
+                                        text = "${message.senderEmail}  →  ${message.toEmails}",
+                                        style = IosTypography.footnote,
+                                        color = colors.secondaryContent
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (message.hasAttachments && !message.attachmentName.isNullOrBlank()) {
+                    item(key = "reader_attachment") {
+                        GlasmioGroupedList {
+                            GlasmioListRow(
+                                title = message.attachmentName,
+                                subtitle = "PDF Document · Tap to preview",
+                                systemName = "doc.text",
+                                showTopSeparator = false,
+                                onClick = {}
+                            )
+                        }
+                    }
+                }
+
+                item(key = "reader_body") {
+                    GlasmioGroupedList {
+                        Text(
+                            text = message.body,
+                            style = IosTypography.body,
+                            color = colors.content,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp)
+                        )
+                    }
+                }
+            }
+        },
+        overlayContent = { hostBackdrop ->
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 14.dp)
+            ) {
+                GlasmioBottomToolbar(backdrop = hostBackdrop) {
+                    GlasmioIconButton(
+                        onClick = { confirmTrash = true },
+                        backdrop = hostBackdrop,
+                        sampleBackdrop = false
+                    ) {
+                        SfIcon("trash", "Trash", tint = colors.destructive)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    GlasmioIconButton(
+                        onClick = onToggleFlag,
+                        backdrop = hostBackdrop,
+                        sampleBackdrop = false
+                    ) {
+                        SfIcon(
+                            systemName = if (message.isFlagged) "flag.fill" else "flag",
+                            contentDescription = "Flag",
+                            tint = if (message.isFlagged) Color(0xFFFF9500) else colors.content
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    GlasmioIconButton(
                         onClick = onReply,
-                        size = 36.dp,
-                        iconSize = 20.dp,
-                        iconTint = colors.label,
-                        elevation = 0.dp
-                    )
+                        backdrop = hostBackdrop,
+                        sampleBackdrop = false
+                    ) {
+                        SfIcon("arrowshape.turn.up.left", "Reply", tint = colors.accent)
+                    }
                 }
             }
 
-            IosLiquidGlassCircleButton(
-                icon = Icons.Rounded.Edit,
-                contentDescription = "Compose",
-                onClick = onReply,
-                backdrop = readerBackdrop,
-                hazeState = screenHaze,
-                size = 46.dp,
-                iconSize = 20.dp,
-                iconTint = colors.label
+            GlasmioAlertDialog(
+                visible = confirmTrash,
+                onDismissRequest = { confirmTrash = false },
+                title = "Move to Trash?",
+                message = "This conversation will be moved out of your inbox.",
+                backdrop = hostBackdrop,
+                buttons = listOf(
+                    GlasmioAlertButtonSpec("Cancel", { confirmTrash = false }, GlasmioAlertButtonRole.Cancel),
+                    GlasmioAlertButtonSpec(
+                        label = "Trash",
+                        onClick = {
+                            confirmTrash = false
+                            onDelete()
+                        },
+                        role = GlasmioAlertButtonRole.Destructive
+                    )
+                )
             )
         }
-
-        Ios26LiquidGlassAlert(
-            expanded = confirmDelete,
-            title = "Move to Trash?",
-            message = "This message will be moved to Trash.",
-            actions = listOf(
-                Ios26AlertAction(label = "Cancel", role = Ios26AlertActionRole.DEFAULT) {
-                    confirmDelete = false
-                },
-                Ios26AlertAction(label = "Delete", role = Ios26AlertActionRole.DESTRUCTIVE) {
-                    confirmDelete = false
-                    onDelete()
-                }
-            ),
-            onDismissRequest = { confirmDelete = false }
-        )
-    }
+    )
 }
