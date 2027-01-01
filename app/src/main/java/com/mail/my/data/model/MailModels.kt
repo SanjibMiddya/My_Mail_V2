@@ -9,12 +9,16 @@ enum class ThemeMode(val label: String) {
     DARK("Dark")
 }
 
-enum class MailCategory(val label: String, val sfSymbol: String) {
-    ALL("All", "tray.full"),
-    PRIMARY("Primary", "person.fill"),
-    TRANSACTIONS("Orders", "tag"),
-    UPDATES("Updates", "bell"),
-    PROMOTIONS("Promos", "sparkles")
+enum class MailCategory(
+    val label: String,
+    val sfSymbol: String,
+    val accentColor: Color
+) {
+    PRIMARY("Primary", "person.fill", Color(0xFF007AFF)),
+    TRANSACTIONS("Transactions", "cart.fill", Color(0xFF34C759)),
+    UPDATES("Updates", "bell.fill", Color(0xFF5856D6)),
+    PROMOTIONS("Promotions", "megaphone.fill", Color(0xFFFF2D55)),
+    ALL("All Mail", "tray.full", Color(0xFF8E8E93))
 }
 
 enum class SearchScope(val label: String) {
@@ -123,7 +127,7 @@ object SampleMailData {
             senderEmail = "noreply@github.com",
             subject = "[My_Mail_V2] Native Glasmio Build Passed",
             snippet = "Workflow Build My Mail v2 Native APK completed cleanly in 42s.",
-            body = "Run #209 succeeded on branch main.\n\nArtifact: MyMail-v2-preview.apk\nFramework: Glasmio 0.1.8 Liquid Glass\nStatus: Signed & Ready.",
+            body = "Run #302 succeeded on branch main.\n\nArtifact: MyMail-v2-preview.apk\nFramework: Glasmio 0.1.8 Liquid Glass\nStatus: Signed & Ready.",
             timestampLabel = "Yesterday",
             isUnread = false,
             category = MailCategory.UPDATES,

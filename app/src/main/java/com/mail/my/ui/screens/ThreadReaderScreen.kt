@@ -1,210 +1,180 @@
 package com.mail.my.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.kyant.capsule.ContinuousRoundedRectangle
 import com.mail.my.data.model.MailItem
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.IosTypography
-import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import io.github.neoruaa.glasmio.core.systemGray5
 import io.github.neoruaa.glasmio.icons.SfIcon
-import io.github.neoruaa.glasmio.scaffold.GlasmioPinnedListPage
-import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
-import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
-import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
-import io.github.neoruaa.glasmio.ui.GlasmioBottomToolbar
-import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
-import io.github.neoruaa.glasmio.ui.GlasmioIconButton
-import io.github.neoruaa.glasmio.ui.GlasmioListRow
+import io.github.neoruaa.glasmio.scaffold.GlasmioPageBody
+import io.github.neoruaa.glasmio.scaffold.GlasmioTitleMode
+import io.github.neoruaa.glasmio.scaffold.rememberGlasmioFlingBehavior
+import io.github.neoruaa.glasmio.scaffold.rememberGlasmioTitleTransitionState
 
 @Composable
 fun ThreadReaderScreen(
     message: MailItem,
-    onBack: () -> Unit,
-    onReply: () -> Unit,
-    onToggleFlag: () -> Unit,
-    onDelete: () -> Unit
+    headerPadding: PaddingValues,
+    bottomBarHeight: Dp,
+    onCollapseChanged: (Float) -> Unit
 ) {
     val colors = GlasmioTheme.colors
     val listState = rememberLazyListState()
-    var confirmTrash by remember { mutableStateOf(false) }
+    val titleMotion = rememberGlasmioTitleTransitionState(listState, mode = GlasmioTitleMode.Fixed)
 
-    GlasmioBackdropHost(
-        modifier = Modifier.fillMaxSize(),
-        sampledContent = {
-            GlasmioPinnedListPage(
-                title = message.senderName,
-                subtitle = message.timestampLabel,
-                showsLargeTitle = false,
-                listState = listState,
-                bottomPadding = 96.dp,
-                onNavigateBack = onBack,
-                navigateBackContentDescription = "Inbox",
-                actions = {
-                    GlasmioIconButton(onClick = onToggleFlag) {
-                        SfIcon(
-                            systemName = if (message.isFlagged) "flag.fill" else "flag",
-                            contentDescription = "Flag",
-                            tint = if (message.isFlagged) Color(0xFFFF9500) else colors.content
-                        )
-                    }
-                }
-            ) {
-                item(key = "reader_subject_header") {
-                    GlasmioGroupedList {
-                        Column(
+    SideEffect { onCollapseChanged(1f) }
+
+    val canvasBg = if (colors.isDark) Color(0xFF000000) else Color(0xFFFFFFFF)
+    val bodyPadding = PaddingValues(
+        top = headerPadding.calculateTopPadding() + 8.dp,
+        bottom = bottomBarHeight + 28.dp
+    )
+
+    GlasmioPageBody(
+        contentPadding = bodyPadding,
+        scrollBarState = listState,
+        topBarBlurProgress = titleMotion,
+        backgroundColor = canvasBg
+    ) { padding ->
+        LazyColumn(
+            state = listState,
+            flingBehavior = rememberGlasmioFlingBehavior(),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = padding
+        ) {
+            item(key = "reader_subject") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = message.subject,
+                        style = IosTypography.title2,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.content
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(message.avatarColor),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = message.subject,
-                                style = IosTypography.title2,
+                                text = message.initials,
+                                style = IosTypography.subheadline,
                                 fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = message.senderName,
+                                    style = IosTypography.headline,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.content
+                                )
+                                Text(
+                                    text = message.timestampLabel,
+                                    style = IosTypography.footnote,
+                                    color = colors.secondaryContent
+                                )
+                            }
+                            Text(
+                                text = "To: ${message.toEmails}",
+                                style = IosTypography.footnote,
+                                color = colors.secondaryContent
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 18.dp),
+                    thickness = 0.5.dp,
+                    color = colors.separator
+                )
+            }
+
+            if (message.hasAttachments && !message.attachmentName.isNullOrBlank()) {
+                item(key = "reader_attachment") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 14.dp)
+                            .clip(ContinuousRoundedRectangle(16.dp))
+                            .background(colors.systemGray5)
+                            .clickable {}
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        SfIcon("doc.text", null, size = 22.dp, tint = colors.accent)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = message.attachmentName,
+                                style = IosTypography.subheadline,
+                                fontWeight = FontWeight.SemiBold,
                                 color = colors.content
                             )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(message.avatarColor),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = message.initials,
-                                        style = IosTypography.subheadline,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = message.senderName,
-                                        style = IosTypography.headline,
-                                        color = colors.content
-                                    )
-                                    Text(
-                                        text = "${message.senderEmail}  →  ${message.toEmails}",
-                                        style = IosTypography.footnote,
-                                        color = colors.secondaryContent
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (message.hasAttachments && !message.attachmentName.isNullOrBlank()) {
-                    item(key = "reader_attachment") {
-                        GlasmioGroupedList {
-                            GlasmioListRow(
-                                title = message.attachmentName,
-                                subtitle = "PDF Document · Tap to preview",
-                                systemName = "doc.text",
-                                showTopSeparator = false,
-                                onClick = {}
+                            Text(
+                                text = "PDF Document",
+                                style = IosTypography.caption1,
+                                color = colors.secondaryContent
                             )
                         }
-                    }
-                }
-
-                item(key = "reader_body") {
-                    GlasmioGroupedList {
-                        Text(
-                            text = message.body,
-                            style = IosTypography.body,
-                            color = colors.content,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp)
-                        )
-                    }
-                }
-            }
-        },
-        overlayContent = { hostBackdrop ->
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 24.dp, vertical = 14.dp)
-            ) {
-                GlasmioBottomToolbar(backdrop = hostBackdrop) {
-                    GlasmioIconButton(
-                        onClick = { confirmTrash = true },
-                        backdrop = hostBackdrop,
-                        sampleBackdrop = false
-                    ) {
-                        SfIcon("trash", "Trash", tint = colors.destructive)
-                    }
-                    Spacer(Modifier.weight(1f))
-                    GlasmioIconButton(
-                        onClick = onToggleFlag,
-                        backdrop = hostBackdrop,
-                        sampleBackdrop = false
-                    ) {
-                        SfIcon(
-                            systemName = if (message.isFlagged) "flag.fill" else "flag",
-                            contentDescription = "Flag",
-                            tint = if (message.isFlagged) Color(0xFFFF9500) else colors.content
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
-                    GlasmioIconButton(
-                        onClick = onReply,
-                        backdrop = hostBackdrop,
-                        sampleBackdrop = false
-                    ) {
-                        SfIcon("arrowshape.turn.up.left", "Reply", tint = colors.accent)
+                        SfIcon("chevron.right", null, size = 12.dp, tint = colors.tertiaryContent)
                     }
                 }
             }
 
-            GlasmioAlertDialog(
-                visible = confirmTrash,
-                onDismissRequest = { confirmTrash = false },
-                title = "Move to Trash?",
-                message = "This conversation will be moved out of your inbox.",
-                backdrop = hostBackdrop,
-                buttons = listOf(
-                    GlasmioAlertButtonSpec("Cancel", { confirmTrash = false }, GlasmioAlertButtonRole.Cancel),
-                    GlasmioAlertButtonSpec(
-                        label = "Trash",
-                        onClick = {
-                            confirmTrash = false
-                            onDelete()
-                        },
-                        role = GlasmioAlertButtonRole.Destructive
-                    )
+            item(key = "reader_body") {
+                Text(
+                    text = message.body,
+                    style = IosTypography.body,
+                    color = colors.content,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 16.dp)
                 )
-            )
+            }
         }
-    )
+    }
 }
