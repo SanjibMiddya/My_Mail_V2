@@ -149,6 +149,8 @@ data class DraftSnapshot(
     val id: String,
     val fromAccountId: String,
     val to: String,
+    val cc: String = "",
+    val bcc: String = "",
     val subject: String,
     val body: String,
     val attachments: List<AttachmentDraft> = emptyList()

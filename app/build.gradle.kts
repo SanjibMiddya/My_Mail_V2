@@ -18,8 +18,8 @@ android {
         applicationId = "com.mail.my"
         minSdk = 31
         targetSdk = 37
-        versionCode = 320
-        versionName = "2.5.0-ui-lock"
+        versionCode = 325
+        versionName = "2.6.0-ui-lock"
     }
 
     signingConfigs {

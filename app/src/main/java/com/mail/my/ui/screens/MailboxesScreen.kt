@@ -90,7 +90,7 @@ fun MailboxesScreen(
 
     val bodyPadding = PaddingValues(
         start = IosPageHorizontalPadding,
-        top = headerPadding.calculateTopPadding(),
+        top = headerPadding.calculateTopPadding() + 8.dp,
         end = IosPageHorizontalPadding,
         bottom = bottomPadding + 28.dp
     )

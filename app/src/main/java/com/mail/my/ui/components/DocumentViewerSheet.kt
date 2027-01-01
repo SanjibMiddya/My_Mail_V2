@@ -42,6 +42,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.graphics.Brush
+import io.github.neoruaa.glasmio.scaffold.rememberGlasmioHeaderScrollEdge
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -192,6 +195,7 @@ fun DocumentViewerSheet(
     val context = LocalContext.current
     val colors = GlasmioTheme.colors
     val scope = rememberCoroutineScope()
+    val docListState = rememberLazyListState()
     var loaded by remember(request) { mutableStateOf<LoadedDocContent>(LoadedDocContent.Loading) }
     var savePhase by remember(request) { mutableStateOf(SaveButtonPhase.IDLE) }
     val ringProgress = remember(request) { Animatable(0f) }
@@ -217,10 +221,13 @@ fun DocumentViewerSheet(
         loaded = withContext(Dispatchers.IO) { loadDocFromDevice(context, request) }
     }
 
+    // Progressive Blur scrolls smoothly under the floating × and ✓/Save glass buttons (Fix #13 — ZERO solid black box cut!)
+    val topBlurProg = rememberGlasmioHeaderScrollEdge(docListState, distance = 8.dp)
     GlasmioBottomSheet(
         visible = request != null,
         onDismissRequest = onDismiss,
         title = request?.name ?: "Quick Look",
+        topBarBlurProgress = topBlurProg,
         topBar = {
             GlasmioSheetTopToolbar(
                 title = request?.name ?: "Quick Look",
@@ -304,11 +311,11 @@ fun DocumentViewerSheet(
         }
     ) {
         val sp = LocalGlasmioSheetContentPadding.current
+        val topClearance = sp.calculateTopPadding() + 10.dp
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .padding(top = sp.calculateTopPadding() + 6.dp)
         ) {
             when (val state = loaded) {
                 LoadedDocContent.Loading -> {
@@ -319,9 +326,10 @@ fun DocumentViewerSheet(
 
                 is LoadedDocContent.PdfPages -> {
                     LazyColumn(
+                        state = docListState,
                         flingBehavior = rememberGlasmioFlingBehavior(),
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, sp.calculateBottomPadding() + 24.dp),
+                        contentPadding = PaddingValues(16.dp, topClearance, 16.dp, sp.calculateBottomPadding() + 24.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         itemsIndexed(state.pages) { idx, pageBmp ->
@@ -380,9 +388,10 @@ fun DocumentViewerSheet(
 
                 is LoadedDocContent.TextPreview -> {
                     LazyColumn(
+                        state = docListState,
                         flingBehavior = rememberGlasmioFlingBehavior(),
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, sp.calculateBottomPadding() + 24.dp)
+                        contentPadding = PaddingValues(16.dp, topClearance, 16.dp, sp.calculateBottomPadding() + 24.dp)
                     ) {
                         item {
                             GlasmioGroupedList {
@@ -410,9 +419,10 @@ fun DocumentViewerSheet(
 
                 is LoadedDocContent.SamplePdfCard -> {
                     LazyColumn(
+                        state = docListState,
                         flingBehavior = rememberGlasmioFlingBehavior(),
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, sp.calculateBottomPadding() + 24.dp),
+                        contentPadding = PaddingValues(16.dp, topClearance, 16.dp, sp.calculateBottomPadding() + 24.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         item {
@@ -515,6 +525,23 @@ fun DocumentViewerSheet(
                     }
                 }
             }
+            // Soft top gradient scrim matching iOS 27 Quick Look progressive header
+            val topFadeBase = if (colors.isDark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(topClearance + 14.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0f to topFadeBase.copy(alpha = 0.88f),
+                                0.62f to topFadeBase.copy(alpha = 0.42f),
+                                1f to Color.Transparent
+                            )
+                        )
+                    )
+            )
         }
     }
 }

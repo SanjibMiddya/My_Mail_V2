@@ -504,7 +504,7 @@ fun Ios27DocumentPickerSheet(
         if (q.isEmpty()) entries else entries.filter { it.name.lowercase().contains(q) }
     }
 
-    val sheetTitle = if (tab == 0) "Files" else currentDir.name.ifBlank { "Device Storage" }
+    val sheetTitle = if (tab == 0) "Documents" else currentDir.name.ifBlank { "Device Storage" }
 
     val docSheetState = rememberGlasmioSheetState(skipPartiallyExpanded = false, mediumHeight = 480.dp)
     GlasmioBottomSheet(
@@ -563,7 +563,7 @@ fun Ios27DocumentPickerSheet(
                     GlasmioTextField(
                         value = query,
                         onValueChange = { query = it },
-                        placeholder = "Search Files",
+                        placeholder = "Search Documents",
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)
                     )
                 }
@@ -697,6 +697,190 @@ fun Ios27DocumentPickerSheet(
                                             )
                                             onDismiss()
                                         }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+private data class LocalVideoItem(
+    val id: Long,
+    val uri: Uri,
+    val name: String,
+    val durationMs: Long,
+    val sizeBytes: Long
+)
+
+private fun hasVideoReadPermission(context: Context): Boolean {
+    val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_VIDEO
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+    return ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+}
+
+private suspend fun queryDeviceVideos(context: Context): List<LocalVideoItem> = withContext(Dispatchers.IO) {
+    val out = mutableListOf<LocalVideoItem>()
+    val projection = arrayOf(
+        MediaStore.Video.Media._ID,
+        MediaStore.Video.Media.DISPLAY_NAME,
+        MediaStore.Video.Media.DURATION,
+        MediaStore.Video.Media.SIZE
+    )
+    runCatching {
+        context.contentResolver.query(
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            projection,
+            null,
+            null,
+            "${MediaStore.Video.Media.DATE_ADDED} DESC"
+        )?.use { c ->
+            val idCol = c.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+            val nameCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
+            val durCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
+            val sizeCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
+            while (c.moveToNext() && out.size < 60) {
+                val id = c.getLong(idCol)
+                val uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
+                out += LocalVideoItem(
+                    id = id,
+                    uri = uri,
+                    name = c.getString(nameCol) ?: "VID_$id.mp4",
+                    durationMs = max(c.getLong(durCol), 0L),
+                    sizeBytes = max(c.getLong(sizeCol), 1024L)
+                )
+            }
+        }
+    }
+    out
+}
+
+private fun formatDuration(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val min = totalSec / 60L
+    val sec = totalSec % 60L
+    return String.format("%d:%02d", min, sec)
+}
+
+/**
+ * Native 3D iOS 27 Video Library Picker Sheet inside `GlasmioBottomSheet` (ZERO Android System Picker!).
+ */
+@Composable
+fun Ios27VideoPickerSheet(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    onAttachVideos: (List<AttachmentDraft>) -> Unit
+) {
+    val context = LocalContext.current
+    val colors = GlasmioTheme.colors
+    var hasPerm by remember { mutableStateOf(hasVideoReadPermission(context)) }
+    var videos by remember { mutableStateOf<List<LocalVideoItem>>(emptyList()) }
+    var selectedIds by remember { mutableStateOf(setOf<Long>()) }
+
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasPerm = granted || hasVideoReadPermission(context)
+    }
+
+    LaunchedEffect(visible, hasPerm) {
+        if (visible) {
+            selectedIds = emptySet()
+            hasPerm = hasVideoReadPermission(context)
+            if (hasPerm) videos = queryDeviceVideos(context)
+        }
+    }
+
+    val vidSheetState = rememberGlasmioSheetState(skipPartiallyExpanded = false, mediumHeight = 470.dp)
+    GlasmioBottomSheet(
+        visible = visible,
+        skipPartiallyExpanded = false,
+        sheetState = vidSheetState,
+        onDismissRequest = onDismiss,
+        title = "Videos",
+        topBar = {
+            GlasmioSheetTopToolbar(
+                title = "Videos",
+                navigation = {
+                    GlasmioSheetToolbarButton(onClick = onDismiss) { SfIcon("xmark", "Cancel") }
+                },
+                actions = {
+                    if (selectedIds.isNotEmpty()) {
+                        GlasmioSheetButton(
+                            onClick = {
+                                val picked = videos.filter { it.id in selectedIds }.map {
+                                    AttachmentDraft(
+                                        id = "vid_${it.id}",
+                                        name = it.name,
+                                        sizeLabel = formatFileSize(it.sizeBytes),
+                                        isImage = false,
+                                        uriString = it.uri.toString()
+                                    )
+                                }
+                                onAttachVideos(picked)
+                                onDismiss()
+                            }
+                        ) {
+                            Text("Add (${selectedIds.size})", color = colors.accent, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            )
+        }
+    ) {
+        val sp = LocalGlasmioSheetContentPadding.current
+        Box(Modifier.fillMaxWidth().weight(1f).padding(top = sp.calculateTopPadding() + 6.dp)) {
+            if (!hasPerm) {
+                Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        SfIcon("video.fill", null, size = 44.dp, tint = colors.accent)
+                        Text("Allow Video Library Access", style = IosTypography.headline, fontWeight = FontWeight.SemiBold, color = colors.content)
+                        Text("Browse your device videos natively inside the 3D iOS 27 sheet.", style = IosTypography.footnote, color = colors.secondaryContent)
+                        GlasmioButton(
+                            onClick = {
+                                val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    Manifest.permission.READ_MEDIA_VIDEO
+                                } else Manifest.permission.READ_EXTERNAL_STORAGE
+                                permLauncher.launch(perm)
+                            },
+                            size = GlasmioButtonSize.Medium
+                        ) { Text("Grant Video Access", fontWeight = FontWeight.SemiBold) }
+                    }
+                }
+            } else if (videos.isEmpty()) {
+                GlasmioContentUnavailableView(
+                    GlasmioContentUnavailableConfiguration.empty("No Videos Found", "Videos on your device will appear here.", "video")
+                )
+            } else {
+                LazyColumn(
+                    flingBehavior = rememberGlasmioFlingBehavior(),
+                    contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, sp.calculateBottomPadding() + 24.dp)
+                ) {
+                    item {
+                        GlasmioGroupedList {
+                            videos.forEachIndexed { idx, vid ->
+                                val selected = vid.id in selectedIds
+                                GlasmioListRow(
+                                    title = vid.name,
+                                    subtitle = "${formatDuration(vid.durationMs)} · ${formatFileSize(vid.sizeBytes)}",
+                                    systemName = "video.fill",
+                                    showTopSeparator = idx > 0,
+                                    showDisclosure = false,
+                                    trailing = {
+                                        SfIcon(
+                                            systemName = if (selected) "checkmark.circle.fill" else "circle",
+                                            contentDescription = null,
+                                            size = 22.dp,
+                                            tint = if (selected) colors.accent else colors.tertiaryContent
+                                        )
+                                    },
+                                    onClick = {
+                                        selectedIds = if (selected) selectedIds - vid.id else selectedIds + vid.id
                                     }
                                 )
                             }

@@ -10,7 +10,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.ScrollableState
@@ -61,6 +65,7 @@ import io.github.neoruaa.glasmio.scaffold.rememberGlasmioTitleTransitionState
 @Composable
 fun ThreadReaderScreen(
     message: MailItem,
+    contactPhoto: ImageBitmap?,
     stepDirection: Int,
     headerPadding: PaddingValues,
     bottomPadding: Dp,
@@ -92,6 +97,7 @@ fun ThreadReaderScreen(
     ) { activeMessage ->
         ThreadReaderBody(
             message = activeMessage,
+            contactPhoto = contactPhoto,
             headerPadding = headerPadding,
             bottomPadding = bottomPadding,
             onBindPageScroll = onBindPageScroll,
@@ -109,6 +115,7 @@ fun ThreadReaderScreen(
 @Composable
 private fun ThreadReaderBody(
     message: MailItem,
+    contactPhoto: ImageBitmap?,
     headerPadding: PaddingValues,
     bottomPadding: Dp,
     onBindPageScroll: (ScrollableState?) -> Unit,
@@ -300,7 +307,10 @@ private fun ThreadReaderBody(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { aiSummaryOpen = !aiSummaryOpen }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { aiSummaryOpen = !aiSummaryOpen }
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -354,7 +364,16 @@ private fun ThreadReaderBody(
                             modifier = Modifier.size(42.dp).clip(CircleShape).background(message.avatarColor),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(message.initials, style = IosTypography.subheadline, fontWeight = FontWeight.Bold, color = Color.White)
+                            if (contactPhoto != null) {
+                                Image(
+                                    bitmap = contactPhoto,
+                                    contentDescription = message.senderName,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Text(message.initials, style = IosTypography.subheadline, fontWeight = FontWeight.Bold, color = Color.White)
+                            }
                         }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                             Row(

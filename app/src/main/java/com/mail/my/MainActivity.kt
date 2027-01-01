@@ -11,7 +11,24 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import android.net.Uri
+import android.view.View
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.core.content.FileProvider
+import com.mail.my.data.contacts.DeviceContactsRepository
+import com.mail.my.data.contacts.EmailSuggestion
+import com.mail.my.data.model.AttachmentDraft
+import com.mail.my.ui.components.Ios27DocumentPickerSheet
+import com.mail.my.ui.components.Ios27PhotoPickerSheet
+import com.mail.my.ui.components.Ios27VideoPickerSheet
+import com.mail.my.ui.screens.ComposeAttachmentAction
+import io.github.neoruaa.glasmio.ui.GlasmioActionSheetContent
+import io.github.neoruaa.glasmio.ui.GlasmioBottomSheet
+import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
+import io.github.neoruaa.glasmio.ui.GlasmioListRow
+import java.io.File
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -124,7 +141,6 @@ import io.github.neoruaa.glasmio.glass.GlasmioTopBarEffect
 import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
 import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
 import io.github.neoruaa.glasmio.glass.progressiveBlurBackdrop
-import io.github.neoruaa.glasmio.glass.glasmioMenuAnchor
 import com.kyant.shapes.Capsule
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -188,15 +204,33 @@ class MainActivity : ComponentActivity() {
         )
         requestHighestRefreshRate()
 
+        val contentHost = requireViewById<View>(android.R.id.content)
         setContent {
-            MyMailUiFreezeApp(
-                onWindowConfig = { dark, hdr ->
-                    val controller = WindowCompat.getInsetsController(window, window.decorView)
-                    controller.isAppearanceLightStatusBars = !dark
-                    controller.isAppearanceLightNavigationBars = !dark
-                    runCatching { configureGlassDynamicRange(window, hdr) }
+            var insetsReady by remember { mutableStateOf(false) }
+            DisposableEffect(contentHost) {
+                val reveal = Runnable { insetsReady = true }
+                contentHost.setOnApplyWindowInsetsListener { host, insets ->
+                    host.setOnApplyWindowInsetsListener(null)
+                    host.post(reveal)
+                    host.onApplyWindowInsets(insets)
                 }
-            )
+                contentHost.requestApplyInsets()
+                contentHost.postDelayed(reveal, 120L)
+                onDispose {
+                    contentHost.setOnApplyWindowInsetsListener(null)
+                    contentHost.removeCallbacks(reveal)
+                }
+            }
+            if (insetsReady) {
+                MyMailUiFreezeApp(
+                    onWindowConfig = { dark, hdr ->
+                        val controller = WindowCompat.getInsetsController(window, window.decorView)
+                        controller.isAppearanceLightStatusBars = !dark
+                        controller.isAppearanceLightNavigationBars = !dark
+                        runCatching { configureGlassDynamicRange(window, hdr) }
+                    }
+                )
+            }
         }
     }
 
@@ -345,7 +379,16 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
 
     // Menus & Sheets state
     val inboxMenuAnchor = rememberGlasmioMenuAnchorState()
-    val readerReplyMenuAnchor = rememberGlasmioMenuAnchorState()
+    var readerReplyBtnBounds by remember { mutableStateOf<Rect?>(null) }
+    var contactsReloadTick by remember { mutableIntStateOf(0) }
+    var deviceEmailContacts by remember { mutableStateOf<List<EmailSuggestion>>(emptyList()) }
+    var contactPhotoMap by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
+    val composeAttachments = remember { mutableStateListOf<AttachmentDraft>() }
+    var showComposePhotoPicker by remember { mutableStateOf(false) }
+    var showComposeVideoPicker by remember { mutableStateOf(false) }
+    var showComposeDocPicker by remember { mutableStateOf(false) }
+    var pendingDiscardSnapshot by remember { mutableStateOf<DraftSnapshot?>(null) }
+    var pendingCaptureFile by remember { mutableStateOf<File?>(null) }
     var readerReplyMenuOpen by remember { mutableStateOf(false) }
     var activeReaderMessageId by remember { mutableStateOf<String?>(null) }
     var readerStepDirection by remember { mutableIntStateOf(1) }
@@ -363,6 +406,92 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
     var confirmTrashId by remember { mutableStateOf<String?>(null) }
 
     val toastHost = rememberLiquidGlassToastHostState()
+
+    val takePhotoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+        val f = pendingCaptureFile
+        if (saved && f != null && f.exists()) {
+            val kb = (f.length() / 1024L).coerceAtLeast(1L)
+            composeAttachments.add(
+                AttachmentDraft(
+                    id = "cam_img_${System.currentTimeMillis()}",
+                    name = f.name,
+                    sizeLabel = if (kb >= 1024L) String.format("%.1f MB", kb / 1024.0) else "$kb KB",
+                    isImage = true,
+                    uriString = Uri.fromFile(f).toString()
+                )
+            )
+            toastHost.show("Photo Attached", f.name, icon = { SfIcon("camera", null, tint = Color(0xFF0A84FF)) })
+        }
+        pendingCaptureFile = null
+    }
+
+    val recordVideoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CaptureVideo()) { saved ->
+        val f = pendingCaptureFile
+        if (saved && f != null && f.exists()) {
+            val kb = (f.length() / 1024L).coerceAtLeast(1L)
+            composeAttachments.add(
+                AttachmentDraft(
+                    id = "cam_vid_${System.currentTimeMillis()}",
+                    name = f.name,
+                    sizeLabel = if (kb >= 1024L) String.format("%.1f MB", kb / 1024.0) else "$kb KB",
+                    isImage = false,
+                    uriString = Uri.fromFile(f).toString()
+                )
+            )
+            toastHost.show("Video Attached", f.name, icon = { SfIcon("video.fill", null, tint = Color(0xFF0A84FF)) })
+        }
+        pendingCaptureFile = null
+    }
+
+    fun launchCameraCapture(isVideo: Boolean) {
+        runCatching {
+            val dir = File(context.cacheDir, "captured").apply { mkdirs() }
+            val ext = if (isVideo) "mp4" else "jpg"
+            val prefix = if (isVideo) "VID_" else "IMG_"
+            val outFile = File(dir, "$prefix${System.currentTimeMillis()}.$ext")
+            pendingCaptureFile = outFile
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+            if (isVideo) recordVideoLauncher.launch(uri) else takePhotoLauncher.launch(uri)
+        }.onFailure {
+            toastHost.show("Camera Unavailable", it.message, icon = { SfIcon("camera", null, tint = Color(0xFFFF3B30)) })
+        }
+    }
+
+    // Load Device Contacts emails & real contact photos automatically when permission is granted!
+    LaunchedEffect(contactsReloadTick, messages.size) {
+        if (DeviceContactsRepository.hasContactsPermission(context)) {
+            deviceEmailContacts = DeviceContactsRepository.loadAllEmailContacts(context)
+            val allEmails = messages.map { it.senderEmail }.toSet()
+            contactPhotoMap = DeviceContactsRepository.loadAvatarMapForEmails(context, allEmails)
+        }
+    }
+
+    val mergedEmailSuggestions = remember(deviceEmailContacts, messages, accounts) {
+        val seen = LinkedHashSet<String>()
+        buildList {
+            deviceEmailContacts.forEach { s ->
+                if (seen.add(s.email.lowercase())) add(s)
+            }
+            messages.forEach { m ->
+                if (seen.add(m.senderEmail.lowercase())) {
+                    add(EmailSuggestion(name = m.senderName, email = m.senderEmail, fromDeviceContacts = false))
+                }
+            }
+            accounts.forEach { a ->
+                if (seen.add(a.email.lowercase())) {
+                    add(EmailSuggestion(name = a.title, email = a.email, fromDeviceContacts = false))
+                }
+            }
+        }
+    }
+
+    // Sync hoisted attachments whenever ComposeSheet opens
+    LaunchedEffect(composeVisible, composeInitialDraft) {
+        if (composeVisible) {
+            composeAttachments.clear()
+            composeInitialDraft?.attachments?.let { composeAttachments.addAll(it) }
+        }
+    }
 
     val filteredMailboxMessages = remember(messages, activeMailboxFilter) {
         when {
@@ -803,6 +932,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                             val msg = topHits[idx]
                                             AppleMailConversationRow(
                                                 item = msg,
+                                                contactPhoto = contactPhotoMap[msg.senderEmail.lowercase()],
                                                 showContactPhoto = showContactPhotos,
                                                 selectMode = false,
                                                 selected = false,
@@ -1001,43 +1131,27 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                     bottomBar = {
                                         val searchMorph = searchTransition.progressState.value.coerceIn(0f, 1f)
                                         if (!searchOpen || searchMorph < 0.99f) {
-                                            // Authentic iOS 27 Top & Bottom Progressive Blur + Soft Feather Gradient (Flaw #8!)
+                                            // Crisp, tight iOS 27 Bottom Progressive Blur ONLY behind the bottom bar (Fix #2!)
+                                            // (Top progressive blur is handled cleanly by GlasmioPageBody's own header band!)
                                             val edgeBase = if (isDark) Color(0xFF000000) else Color(0xFFFFFFFF)
-                                            if (progressiveTopBarBlur && !reduceTransparency) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .align(Alignment.TopCenter)
-                                                        .fillMaxWidth()
-                                                        .height(108.dp)
-                                                        .background(
-                                                            Brush.verticalGradient(
-                                                                colorStops = arrayOf(
-                                                                    0f to edgeBase.copy(alpha = 0.78f),
-                                                                    0.55f to edgeBase.copy(alpha = 0.32f),
-                                                                    1f to Color.Transparent
-                                                                )
-                                                            )
-                                                        )
-                                                )
-                                            }
                                             Box(
                                                 modifier = Modifier
                                                     .align(Alignment.BottomCenter)
                                                     .fillMaxWidth()
-                                                    .height(126.dp)
+                                                    .height(78.dp)
                                                     .progressiveBlurBackdrop(
                                                         backdrop = navigationBackdrop,
                                                         active = !reduceTransparency,
                                                         alpha = { (1f - searchMorph).coerceIn(0f, 1f) },
-                                                        maxRadius = 16.dp,
+                                                        maxRadius = 9.dp,
                                                         bottomEdge = true
                                                     )
                                                     .background(
                                                         Brush.verticalGradient(
                                                             colorStops = arrayOf(
                                                                 0f to Color.Transparent,
-                                                                0.42f to edgeBase.copy(alpha = 0.34f),
-                                                                1f to edgeBase.copy(alpha = 0.86f)
+                                                                0.55f to edgeBase.copy(alpha = 0.24f),
+                                                                1f to edgeBase.copy(alpha = 0.76f)
                                                             )
                                                         )
                                                     )
@@ -1216,20 +1330,22 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                             }
                                                         }
 
-                                                        // Authentic iOS 27 Reader Utility Pill (Flaw #3 & #7):
-                                                        // Unified GlassSurface capsule with clean borderless icon slots (`Trash | Archive | Reply Menu | More Sheet`) + separate `Compose`!
+                                                        // Authentic Compact iOS 27 Reader Utility Pill (Fix #3 & #4!):
+                                                        // Compact 3-icon capsule (`Trash | Archive | Reply`), exact same height as Compose, ZERO extra `•••`, ZERO square anchor glitch!
                                                         currentRoute == ROUTE_READER -> {
                                                             val msg = messages.firstOrNull { it.id == activeReaderMessageId }
                                                             if (msg != null) {
-                                                                GlasmioToolbarContactRow(
+                                                                val pillHeight = GlasmioTheme.dimensions.iconButtonSize
+                                                                Row(
                                                                     modifier = Modifier.fillMaxWidth(),
-                                                                    backdrop = bottomBackdrop
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.SpaceBetween
                                                                 ) {
                                                                     GlassSurface(
                                                                         backdrop = bottomBackdrop,
                                                                         shape = Capsule(),
                                                                         nativeNavigationFlex = true,
-                                                                        modifier = Modifier.weight(1f).height(52.dp)
+                                                                        modifier = Modifier.width(168.dp).height(pillHeight)
                                                                     ) {
                                                                         val adaptiveInk = LocalContentColor.current
                                                                         Row(
@@ -1238,28 +1354,38 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                                             horizontalArrangement = Arrangement.SpaceEvenly
                                                                         ) {
                                                                             Box(
-                                                                                modifier = Modifier.size(42.dp).clip(CircleShape).clickable { confirmTrashId = msg.id },
+                                                                                modifier = Modifier
+                                                                                    .size(40.dp)
+                                                                                    .clip(CircleShape)
+                                                                                    .clickable(
+                                                                                        interactionSource = remember { MutableInteractionSource() },
+                                                                                        indication = null
+                                                                                    ) { confirmTrashId = msg.id },
                                                                                 contentAlignment = Alignment.Center
-                                                                            ) { SfIcon("trash", "Trash", size = 20.dp, tint = colors.destructive) }
-
-                                                                            Box(
-                                                                                modifier = Modifier.size(42.dp).clip(CircleShape).clickable { archiveMessage(msg.id) },
-                                                                                contentAlignment = Alignment.Center
-                                                                            ) { SfIcon("archivebox", "Archive", size = 20.dp, tint = adaptiveInk) }
+                                                                            ) { SfIcon("trash", "Trash", size = 19.dp, tint = colors.destructive) }
 
                                                                             Box(
                                                                                 modifier = Modifier
-                                                                                    .size(42.dp)
+                                                                                    .size(40.dp)
                                                                                     .clip(CircleShape)
-                                                                                    .glasmioMenuAnchor(readerReplyMenuAnchor, onOpenMenu = { readerReplyMenuOpen = true })
-                                                                                    .clickable { readerReplyMenuOpen = true },
+                                                                                    .clickable(
+                                                                                        interactionSource = remember { MutableInteractionSource() },
+                                                                                        indication = null
+                                                                                    ) { archiveMessage(msg.id) },
                                                                                 contentAlignment = Alignment.Center
-                                                                            ) { SfIcon("arrowshape.turn.up.left", "Reply", size = 20.dp, tint = colors.accent) }
+                                                                            ) { SfIcon("archivebox", "Archive", size = 19.dp, tint = adaptiveInk) }
 
                                                                             Box(
-                                                                                modifier = Modifier.size(42.dp).clip(CircleShape).clickable { replyActionTarget = msg },
+                                                                                modifier = Modifier
+                                                                                    .size(40.dp)
+                                                                                    .clip(CircleShape)
+                                                                                    .onGloballyPositioned { readerReplyBtnBounds = it.boundsInWindow() }
+                                                                                    .clickable(
+                                                                                        interactionSource = remember { MutableInteractionSource() },
+                                                                                        indication = null
+                                                                                    ) { readerReplyMenuOpen = true },
                                                                                 contentAlignment = Alignment.Center
-                                                                            ) { SfIcon("ellipsis", "More Actions", size = 20.dp, tint = adaptiveInk) }
+                                                                            ) { SfIcon("arrowshape.turn.up.left", "Reply", size = 19.dp, tint = colors.accent) }
                                                                         }
                                                                     }
 
@@ -1268,6 +1394,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                                             composeInitialDraft = null
                                                                             composeVisible = true
                                                                         },
+                                                                        size = pillHeight,
                                                                         backdrop = bottomBackdrop
                                                                     ) { SfIcon("square.and.pencil", "New Message") }
                                                                 }
@@ -1361,6 +1488,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                         InboxScreen(
                                                             title = activeMailboxTitle,
                                                             messages = filteredMailboxMessages,
+                                                            contactPhotos = contactPhotoMap,
                                                             supportsCategories = activeMailboxFilter == "all_inboxes" || activeMailboxFilter.endsWith(":Inbox", ignoreCase = true),
                                                             viewMode = inboxViewMode,
                                                             showContactPhotos = showContactPhotos,
@@ -1416,6 +1544,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                         if (msg != null) {
                                                             ThreadReaderScreen(
                                                                 message = msg,
+                                                                contactPhoto = contactPhotoMap[msg.senderEmail.lowercase()],
                                                                 stepDirection = readerStepDirection,
                                                                 headerPadding = headerPadding,
                                                                 bottomPadding = 90.dp + extraDraftSpace,
@@ -1603,8 +1732,8 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                     val activeReaderMsg = messages.firstOrNull { it.id == activeReaderMessageId }
                     if (readerReplyMenuOpen && activeReaderMsg != null) {
                         GlasmioCascadingMenu(
-                            anchorBounds = readerReplyMenuAnchor.bounds,
-                            menuAnchorState = readerReplyMenuAnchor,
+                            anchorBounds = readerReplyBtnBounds,
+                            morphFromAnchor = false,
                             title = "Reply",
                             expandedDescription = "Reply options",
                             collapsedDescription = "Close",
@@ -1626,49 +1755,40 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                     ComposeSheet(
                         visible = composeVisible,
                         accounts = accounts,
+                        emailSuggestions = mergedEmailSuggestions,
                         initialDraft = composeInitialDraft,
+                        externalAttachments = composeAttachments,
+                        onRemoveAttachment = { id -> composeAttachments.removeAll { it.id == id } },
+                        onRequestAttachmentAction = { action ->
+                            when (action) {
+                                ComposeAttachmentAction.PHOTOS -> showComposePhotoPicker = true
+                                ComposeAttachmentAction.TAKE_PHOTO -> launchCameraCapture(isVideo = false)
+                                ComposeAttachmentAction.VIDEO -> showComposeVideoPicker = true
+                                ComposeAttachmentAction.RECORD_VIDEO -> launchCameraCapture(isVideo = true)
+                                ComposeAttachmentAction.DOCUMENTS -> showComposeDocPicker = true
+                            }
+                        },
                         onPreviewAttachment = { req -> docPreviewRequest = req },
-                        onDismissDiscard = {
+                        onRequestDiscard = { snap -> pendingDiscardSnapshot = snap },
+                        onDismissEmpty = {
                             composeVisible = false
                             composeInitialDraft = null
+                            composeAttachments.clear()
                         },
                         onMinimizeDraft = { snap ->
                             minimizedDraft = snap
                             composeVisible = false
                         },
-                        onSaveDraft = { snap ->
-                            val draftItem = MailItem(
-                                id = snap.id,
-                                accountId = snap.fromAccountId.ifBlank { accounts.first().id },
-                                folderName = "Drafts",
-                                senderName = snap.to.ifBlank { "No Recipient" },
-                                senderEmail = snap.to,
-                                subject = snap.subject.ifBlank { "(No Subject)" },
-                                snippet = snap.body.ifBlank { "(Draft)" },
-                                body = snap.body,
-                                timestampLabel = "Draft",
-                                isToday = true,
-                                hasAttachments = snap.attachments.isNotEmpty(),
-                                attachmentName = snap.attachments.firstOrNull()?.name
-                            )
-                            messages = listOf(draftItem) + messages.filterNot { it.id == snap.id }
-                            composeVisible = false
-                            composeInitialDraft = null
-                            toastHost.show(
-                                title = "Saved to Drafts",
-                                body = draftItem.subject,
-                                icon = { SfIcon("doc.text", null, tint = colors.accent) }
-                            )
-                        },
-                        onSend = { fromId, to, subj, body, atts, scheduled ->
+                        onSend = { fromId, to, cc, bcc, subj, body, atts, scheduled ->
                             val id = "sent_${System.currentTimeMillis()}"
+                            val allTo = listOf(to, cc, bcc).filter { it.isNotBlank() }.joinToString(", ")
                             val newItem = MailItem(
                                 id = id,
                                 accountId = fromId.ifBlank { accounts.first().id },
                                 folderName = "Sent",
                                 senderName = "Me",
                                 senderEmail = accounts.firstOrNull { it.id == fromId }?.email ?: "me@mymail.app",
-                                toEmails = to.ifBlank { "recipient@example.com" },
+                                toEmails = allTo.ifBlank { "recipient@example.com" },
                                 subject = subj,
                                 snippet = body.ifBlank { "(No content)" },
                                 body = body.ifBlank { "(No content)" },
@@ -1678,10 +1798,11 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                 attachmentName = atts.firstOrNull()?.name,
                                 attachmentSizeLabel = atts.firstOrNull()?.sizeLabel
                             )
-                            val draftCopy = DraftSnapshot(id, fromId, to, subj, body, atts)
+                            val draftCopy = DraftSnapshot(id, fromId, to, cc, bcc, subj, body, atts)
                             messages = listOf(newItem) + messages
                             composeVisible = false
                             composeInitialDraft = null
+                            composeAttachments.clear()
                             minimizedDraft = null
 
                             if (scheduled) {
@@ -1691,7 +1812,6 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                     icon = { SfIcon("clock.fill", null, tint = colors.accent) }
                                 )
                             } else {
-                                // Start 8s Undo Send countdown (in-app pill + Android 16 Live Update chip!)
                                 pendingSendDraft = draftCopy
                                 pendingSentMailId = id
                                 undoSendJob?.cancel()
@@ -1721,6 +1841,92 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                             }
                         }
                     )
+
+                    // Hoisted Root-Level 3D Pickers & Discard Action Sheet (Fixes video_5.mp4 nested dialog reflection glitch — Flaw #12!)
+                    Ios27PhotoPickerSheet(
+                        visible = showComposePhotoPicker,
+                        onDismiss = { showComposePhotoPicker = false },
+                        onAttachPhotos = { picked -> composeAttachments.addAll(picked) }
+                    )
+
+                    Ios27VideoPickerSheet(
+                        visible = showComposeVideoPicker,
+                        onDismiss = { showComposeVideoPicker = false },
+                        onAttachVideos = { picked -> composeAttachments.addAll(picked) }
+                    )
+
+                    Ios27DocumentPickerSheet(
+                        visible = showComposeDocPicker,
+                        onDismiss = { showComposeDocPicker = false },
+                        onAttachDocument = { doc -> composeAttachments.add(doc) }
+                    )
+
+                    GlasmioBottomSheet(
+                        visible = pendingDiscardSnapshot != null,
+                        fitContent = true,
+                        onDismissRequest = { pendingDiscardSnapshot = null },
+                        title = "Draft"
+                    ) {
+                        val snap = pendingDiscardSnapshot
+                        GlasmioActionSheetContent(
+                            title = snap?.subject?.ifBlank { "New Message" } ?: "New Message",
+                            message = "Save this draft to continue later or delete it."
+                        ) {
+                            GlasmioGroupedList {
+                                GlasmioListRow(
+                                    title = "Delete Draft",
+                                    systemName = "trash",
+                                    titleColor = colors.destructive,
+                                    showTopSeparator = false,
+                                    showDisclosure = false,
+                                    onClick = {
+                                        pendingDiscardSnapshot = null
+                                        composeVisible = false
+                                        composeInitialDraft = null
+                                        composeAttachments.clear()
+                                    }
+                                )
+                                GlasmioListRow(
+                                    title = "Save Draft",
+                                    systemName = "doc.text",
+                                    showDisclosure = false,
+                                    onClick = {
+                                        if (snap != null) {
+                                            val draftItem = MailItem(
+                                                id = snap.id,
+                                                accountId = snap.fromAccountId.ifBlank { accounts.first().id },
+                                                folderName = "Drafts",
+                                                senderName = snap.to.ifBlank { "No Recipient" },
+                                                senderEmail = snap.to,
+                                                subject = snap.subject.ifBlank { "(No Subject)" },
+                                                snippet = snap.body.ifBlank { "(Draft)" },
+                                                body = snap.body,
+                                                timestampLabel = "Draft",
+                                                isToday = true,
+                                                hasAttachments = snap.attachments.isNotEmpty(),
+                                                attachmentName = snap.attachments.firstOrNull()?.name
+                                            )
+                                            messages = listOf(draftItem) + messages.filterNot { it.id == snap.id }
+                                            toastHost.show(
+                                                title = "Saved to Drafts",
+                                                body = draftItem.subject,
+                                                icon = { SfIcon("doc.text", null, tint = colors.accent) }
+                                            )
+                                        }
+                                        pendingDiscardSnapshot = null
+                                        composeVisible = false
+                                        composeInitialDraft = null
+                                        composeAttachments.clear()
+                                    }
+                                )
+                                GlasmioListRow(
+                                    title = "Cancel",
+                                    showDisclosure = false,
+                                    onClick = { pendingDiscardSnapshot = null }
+                                )
+                            }
+                        }
+                    }
 
                     FiltersSheet(
                         visible = showFiltersSheet,
@@ -1893,6 +2099,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                     ContactPosterSheet(
                         sender = contactPosterSender,
                         totalFromSender = contactPosterSender?.let { s -> messages.count { it.senderEmail == s.senderEmail } } ?: 0,
+                        onContactsPermissionGranted = { contactsReloadTick += 1 },
                         onComposeTo = { email ->
                             composeInitialDraft = DraftSnapshot(
                                 id = "to_${System.currentTimeMillis()}",
@@ -1930,11 +2137,11 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                 icon = { SfIcon("nosign", null, tint = colors.destructive) }
                             )
                         },
-                        onCopyEmail = { email ->
-                            copyTextToClipboard("Email", email)
+                        onCopyText = { lbl, value ->
+                            copyTextToClipboard(lbl, value)
                             toastHost.show(
-                                title = "Email Copied",
-                                body = email,
+                                title = "$lbl Copied",
+                                body = value,
                                 icon = { SfIcon("doc.on.doc", null, tint = colors.accent) }
                             )
                         },

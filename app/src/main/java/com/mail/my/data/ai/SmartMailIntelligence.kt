@@ -15,7 +15,13 @@ data class AiEmailSummary(
     val actionHint: String? = null
 )
 
+data class RedraftedMail(
+    val subject: String,
+    val body: String
+)
+
 enum class WritingToolTone(val label: String, val sfSymbol: String, val subtitle: String) {
+    REDRAFT_ALL("Redraft Mail", "wand.and.stars", "Redraft full subject + body together"),
     PROOFREAD("Proofread", "text.badge.checkmark", "Fix grammar, punctuation & clarity"),
     REWRITE("Rewrite", "arrow.counterclockwise", "Polish sentence flow naturally"),
     PROFESSIONAL("Professional", "envelope.fill", "Clear, crisp workplace tone"),
@@ -153,6 +159,35 @@ object SmartMailIntelligence {
         )
     }
 
+    /**
+     * Gmail-style full email redraft (updates BOTH Subject and Body together when requested!).
+     */
+    fun applyFullRedraft(rawSubject: String, rawBody: String, tone: WritingToolTone): RedraftedMail {
+        val nextBody = applyWritingTool(rawBody, tone)
+        val cleanSubj = rawSubject.trim()
+        val nextSubject = when (tone) {
+            WritingToolTone.REDRAFT_ALL -> {
+                if (cleanSubj.isBlank()) {
+                    val firstPhrase = rawBody.trim().split(Regex("[.!?\n]")).firstOrNull()?.trim().orEmpty()
+                    if (firstPhrase.length >= 6) firstPhrase.take(46).replaceFirstChar { it.uppercase() }
+                    else "Follow-up & Next Steps"
+                } else {
+                    "Update: ${cleanSubj.replaceFirstChar { it.uppercase() }}"
+                }
+            }
+            WritingToolTone.PROFESSIONAL -> {
+                if (cleanSubj.isBlank()) "Regarding Your Request"
+                else cleanSubj.replaceFirstChar { it.uppercase() }
+            }
+            WritingToolTone.FRIENDLY -> {
+                if (cleanSubj.isBlank()) "Quick Catch-Up!"
+                else cleanSubj.replaceFirstChar { it.uppercase() }
+            }
+            else -> rawSubject
+        }
+        return RedraftedMail(subject = nextSubject, body = nextBody)
+    }
+
     fun applyWritingTool(rawText: String, tone: WritingToolTone): String {
         val cleaned = rawText.trim().replace(Regex("\\s+"), " ")
         if (cleaned.isBlank()) {
@@ -166,6 +201,7 @@ object SmartMailIntelligence {
         val capitalized = cleaned.replaceFirstChar { it.uppercase() }
         val punctuated = if (capitalized.last() in listOf('.', '!', '?')) capitalized else "$capitalized."
         return when (tone) {
+            WritingToolTone.REDRAFT_ALL -> "Hi,\n\n$punctuated\n\nPlease let me know your thoughts or if any additional details would be helpful.\n\nBest regards,\nSanjib"
             WritingToolTone.PROOFREAD -> punctuated
             WritingToolTone.REWRITE -> "Hi,\n\n$punctuated\n\nPlease let me know if anything else is needed."
             WritingToolTone.PROFESSIONAL -> "Hello,\n\nI am writing to share an update: $punctuated\n\nPlease let me know if you have any questions or require additional details.\n\nBest regards,\nSanjib"

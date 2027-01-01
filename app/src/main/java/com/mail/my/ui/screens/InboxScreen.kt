@@ -6,7 +6,12 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -86,6 +91,7 @@ import io.github.neoruaa.glasmio.ui.rememberGlasmioSwipeActionsState
 fun InboxScreen(
     title: String,
     messages: List<MailItem>,
+    contactPhotos: Map<String, ImageBitmap>,
     supportsCategories: Boolean,
     viewMode: InboxViewMode,
     showContactPhotos: Boolean,
@@ -123,6 +129,8 @@ fun InboxScreen(
     val swipeState = rememberGlasmioSwipeActionsState()
     val titleMotion = rememberGlasmioTitleTransitionState(listState, mode = GlasmioTitleMode.Large)
 
+    LaunchedEffect(title) { listState.scrollToItem(0) }
+
     DisposableEffect(listState, titleMotion) {
         onBindPageScroll(listState)
         onBindCollapseState(titleMotion.title)
@@ -159,9 +167,10 @@ fun InboxScreen(
     }
 
     val canvasBg = if (colors.isDark) Color(0xFF000000) else Color(0xFFFFFFFF)
+    // Guaranteed clearance below `<` glass pill on every screen & DPI (Fix #1!)
     val bodyPadding = PaddingValues(
-        top = headerPadding.calculateTopPadding() + 8.dp,
-        bottom = bottomPadding + 36.dp
+        top = headerPadding.calculateTopPadding() + 18.dp,
+        bottom = bottomPadding + 32.dp
     )
 
     GlasmioPageBody(
@@ -350,6 +359,7 @@ fun InboxScreen(
                             ) {
                                 AppleMailConversationRow(
                                     item = msg,
+                                    contactPhoto = contactPhotos[msg.senderEmail.lowercase()],
                                     showContactPhoto = showContactPhotos,
                                     selectMode = selectMode,
                                     selected = msg.id in selectedIds,
@@ -449,7 +459,11 @@ private fun AiUnreadSummaryCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onToggle)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onToggle
+                )
                 .padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
@@ -590,6 +604,7 @@ private fun CategoryInfoBanner(
 @Composable
 fun AppleMailConversationRow(
     item: MailItem,
+    contactPhoto: ImageBitmap? = null,
     showContactPhoto: Boolean,
     selectMode: Boolean,
     selected: Boolean,
@@ -642,7 +657,16 @@ fun AppleMailConversationRow(
                         .then(if (onAvatarClick != null) Modifier.clickable(onClick = onAvatarClick) else Modifier),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(item.initials, style = IosTypography.footnote, fontWeight = FontWeight.SemiBold, color = Color.White)
+                    if (contactPhoto != null) {
+                        Image(
+                            bitmap = contactPhoto,
+                            contentDescription = item.senderName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(item.initials, style = IosTypography.footnote, fontWeight = FontWeight.SemiBold, color = Color.White)
+                    }
                 }
             }
 
