@@ -12,9 +12,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,18 +27,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.kyant.capsule.ContinuousRoundedRectangle
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.IosTypography
-import io.github.neoruaa.glasmio.glass.GlassSurface
-import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import io.github.neoruaa.glasmio.glass.createAnimatedBlurComposeRenderEffect
 import io.github.neoruaa.glasmio.glass.render.Backdrop
+import io.github.neoruaa.glasmio.glass.render.drawBackdrop
+import io.github.neoruaa.glasmio.glass.render.effects.blur
+import io.github.neoruaa.glasmio.glass.render.effects.lens
+import io.github.neoruaa.glasmio.glass.render.effects.vibrancy
+import io.github.neoruaa.glasmio.glass.render.highlight.Highlight
+import io.github.neoruaa.glasmio.glass.render.highlight.HighlightStyle
+import io.github.neoruaa.glasmio.glass.render.shadow.Shadow
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -79,13 +87,11 @@ class LiquidGlassToastHostState {
 @Composable
 fun rememberLiquidGlassToastHostState(): LiquidGlassToastHostState = remember { LiquidGlassToastHostState() }
 
-private val LiquidToastShape = ContinuousRoundedRectangle(22.dp)
-private val LiquidToastSpring = spring<Float>(dampingRatio = 0.88f, stiffness = 210f, visibilityThreshold = 0.001f)
+private val LiquidToastShape = ContinuousRoundedRectangle(24.dp)
+private val LiquidToastSpring = spring<Float>(dampingRatio = 0.84f, stiffness = 230f, visibilityThreshold = 0.001f)
 
 /**
- * True Refractive Liquid Glass Toast powered by Glasmio 0.1.8's `GlassSurface(RegularMedium)`!
- * Replaces the opaque default banner with live frosted refraction, blur-in motion, and an optional
- * pill action (e.g. `Undo` on Trash / Send, or `Copy` on OTP).
+ * True Optical Refractive Liquid Glass Toast (fixes Flaw #4: real rim lens bending + chromatic dispersion + specular sheen!)
  */
 @Composable
 fun LiquidGlassToastHost(
@@ -94,6 +100,8 @@ fun LiquidGlassToastHost(
     modifier: Modifier = Modifier
 ) {
     val colors = GlasmioTheme.colors
+    val appearance = GlasmioTheme.appearance
+    val isDark = colors.isDark
     val message = state.current
     val position = remember { Animatable(0f) }
     val opacity = remember { Animatable(0f) }
@@ -104,7 +112,7 @@ fun LiquidGlassToastHost(
         val target = if (message == null) 0f else 1f
         coroutineScope {
             launch { position.animateTo(target, LiquidToastSpring) }
-            opacity.animateTo(target, tween(340, easing = LinearEasing))
+            opacity.animateTo(target, tween(300, easing = LinearEasing))
         }
         if (message == null) displayed = null
     }
@@ -117,22 +125,65 @@ fun LiquidGlassToastHost(
     }
 
     val item = displayed ?: return
+    val glassFill = if (isDark) Color(0xFF141722).copy(alpha = 0.30f) else Color(0xFFFFFFFF).copy(alpha = 0.50f)
+    val topSheen = remember(isDark) {
+        Brush.verticalGradient(
+            listOf(Color.White.copy(alpha = if (isDark) 0.22f else 0.55f), Color.Transparent)
+        )
+    }
+
+    val surfaceMod = if (appearance.usesRefraction) {
+        Modifier.drawBackdrop(
+            backdrop = backdrop,
+            shape = { LiquidToastShape },
+            effects = {
+                vibrancy(1.32f)
+                blur(9.dp.toPx())
+                lens(
+                    refractionHeight = 14.dp.toPx(),
+                    refractionAmount = 26.dp.toPx(),
+                    depthEffect = true,
+                    chromaticAberration = true
+                )
+            },
+            highlight = {
+                Highlight(
+                    width = 1.15.dp,
+                    alpha = if (isDark) 0.95f else 1.0f,
+                    style = HighlightStyle.Default
+                )
+            },
+            shadow = {
+                Shadow(
+                    radius = 18.dp,
+                    offset = DpOffset(0.dp, 8.dp),
+                    color = Color.Black.copy(alpha = if (isDark) 0.48f else 0.16f)
+                )
+            },
+            onDrawSurface = {
+                drawRect(glassFill)
+                drawRect(topSheen)
+            }
+        )
+    } else {
+        Modifier
+            .clip(LiquidToastShape)
+            .background(colors.elevatedBackground)
+    }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer {
                 translationY = (position.value - 1f) * (size.height + 24f)
                 alpha = opacity.value
-                renderEffect = createAnimatedBlurComposeRenderEffect(24.dp.toPx() * (1f - opacity.value))
+                renderEffect = createAnimatedBlurComposeRenderEffect(20.dp.toPx() * (1f - opacity.value))
             }
             .statusBarsPadding()
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.TopCenter
     ) {
-        GlassSurface(
-            backdrop = backdrop,
-            material = NavigationGlassMaterial.RegularMedium,
-            shape = LiquidToastShape,
+        Box(
             modifier = Modifier
                 .widthIn(max = 460.dp)
                 .fillMaxWidth()
@@ -141,6 +192,7 @@ fun LiquidGlassToastHost(
                     scaleX = s
                     scaleY = s
                 }
+                .then(surfaceMod)
         ) {
             Row(
                 modifier = Modifier
@@ -160,7 +212,7 @@ fun LiquidGlassToastHost(
                         text = item.title,
                         style = IosTypography.subheadline,
                         fontWeight = FontWeight.SemiBold,
-                        color = colors.content,
+                        color = LocalContentColor.current,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -178,7 +230,7 @@ fun LiquidGlassToastHost(
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(colors.accent.copy(alpha = 0.18f))
+                            .background(colors.accent.copy(alpha = 0.22f))
                             .clickable {
                                 item.onAction.invoke()
                                 state.dismiss()

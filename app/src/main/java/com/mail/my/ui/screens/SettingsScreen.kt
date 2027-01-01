@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -345,14 +346,16 @@ fun GlassMaterialStudioScreen(
                                 }
                             }
                     ) {
+                        // Reads adaptive LocalContentColor.current INSIDE GlassSurface -> instant White on Dark / Black on Light!
+                        val adaptiveInk = LocalContentColor.current
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.padding(14.dp)
                         ) {
-                            SfIcon("sparkles", null, size = 22.dp)
-                            Text("Drag Adaptive Glass", style = IosTypography.headline, fontWeight = FontWeight.SemiBold)
-                            Text("Auto Light ↔ Dark", style = IosTypography.caption1)
+                            SfIcon("sparkles", null, size = 22.dp, tint = adaptiveInk)
+                            Text("Drag Adaptive Glass", style = IosTypography.headline, fontWeight = FontWeight.SemiBold, color = adaptiveInk)
+                            Text("Auto White ↔ Black Text", style = IosTypography.caption1, color = adaptiveInk.copy(alpha = 0.78f))
                         }
                     }
 
@@ -388,9 +391,10 @@ private fun MaterialSampleTile(
         shape = ContinuousRoundedRectangle(22.dp),
         modifier = modifier.height(72.dp)
     ) {
+        val tileInk = LocalContentColor.current
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(label, style = IosTypography.headline, fontWeight = FontWeight.SemiBold)
-            Text("${material.frostRadius.value}pt frost", style = IosTypography.caption1)
+            Text(label, style = IosTypography.headline, fontWeight = FontWeight.SemiBold, color = tileInk)
+            Text("${material.frostRadius.value}pt frost", style = IosTypography.caption1, color = tileInk.copy(alpha = 0.76f))
         }
     }
 }

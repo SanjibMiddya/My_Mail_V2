@@ -159,9 +159,10 @@ fun InboxScreen(
 
     // Authentic edge-to-edge pure Apple Mail canvas
     val canvasBg = if (colors.isDark) Color(0xFF000000) else Color(0xFFFFFFFF)
+    // Extra 10.dp top clearance guarantees the large "Inbox" title NEVER sits behind the `<` glass pill!
     val bodyPadding = PaddingValues(
-        top = headerPadding.calculateTopPadding(),
-        bottom = bottomPadding + 28.dp
+        top = headerPadding.calculateTopPadding() + 10.dp,
+        bottom = bottomPadding + 32.dp
     )
 
     GlasmioPageBody(

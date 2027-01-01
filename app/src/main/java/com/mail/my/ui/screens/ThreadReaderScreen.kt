@@ -1,5 +1,12 @@
 package com.mail.my.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.ScrollableState
@@ -50,6 +57,7 @@ import io.github.neoruaa.glasmio.ui.GlasmioPopover
 @Composable
 fun ThreadReaderScreen(
     message: MailItem,
+    stepDirection: Int,
     headerPadding: PaddingValues,
     bottomPadding: Dp,
     onBindPageScroll: (ScrollableState?) -> Unit,
@@ -57,7 +65,57 @@ fun ThreadReaderScreen(
     onUnsubscribe: () -> Unit,
     onCopyOtp: (String) -> Unit,
     onPinOtpLiveUpdate: (String) -> Unit,
-    onDownloadAttachment: (String) -> Unit,
+    onPreviewAttachment: (name: String, sizeLabel: String) -> Unit,
+    onToggleVipSender: () -> Unit,
+    onCategorizeSender: () -> Unit,
+    onBlockSender: () -> Unit
+) {
+    // True vertical Up/Down slide animation matching the `^` / `v` header arrows (Flaw #5)!
+    AnimatedContent(
+        targetState = message,
+        contentKey = { it.id },
+        transitionSpec = {
+            val dir = if (stepDirection >= 0) 1 else -1
+            val enter = slideInVertically(
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
+                initialOffsetY = { fullH -> (fullH * 0.24f * dir).toInt() }
+            ) + fadeIn()
+            val exit = slideOutVertically(
+                animationSpec = spring(dampingRatio = 0.90f, stiffness = 420f),
+                targetOffsetY = { fullH -> (-fullH * 0.18f * dir).toInt() }
+            ) + fadeOut()
+            enter togetherWith exit
+        },
+        label = "reader_vertical_step"
+    ) { activeMessage ->
+        ThreadReaderBody(
+            message = activeMessage,
+            headerPadding = headerPadding,
+            bottomPadding = bottomPadding,
+            onBindPageScroll = onBindPageScroll,
+            onCollapseChanged = onCollapseChanged,
+            onUnsubscribe = onUnsubscribe,
+            onCopyOtp = onCopyOtp,
+            onPinOtpLiveUpdate = onPinOtpLiveUpdate,
+            onPreviewAttachment = onPreviewAttachment,
+            onToggleVipSender = onToggleVipSender,
+            onCategorizeSender = onCategorizeSender,
+            onBlockSender = onBlockSender
+        )
+    }
+}
+
+@Composable
+private fun ThreadReaderBody(
+    message: MailItem,
+    headerPadding: PaddingValues,
+    bottomPadding: Dp,
+    onBindPageScroll: (ScrollableState?) -> Unit,
+    onCollapseChanged: (Float) -> Unit,
+    onUnsubscribe: () -> Unit,
+    onCopyOtp: (String) -> Unit,
+    onPinOtpLiveUpdate: (String) -> Unit,
+    onPreviewAttachment: (name: String, sizeLabel: String) -> Unit,
     onToggleVipSender: () -> Unit,
     onCategorizeSender: () -> Unit,
     onBlockSender: () -> Unit
@@ -336,7 +394,7 @@ fun ThreadReaderScreen(
                             .padding(horizontal = 18.dp, vertical = 14.dp)
                             .clip(ContinuousRoundedRectangle(16.dp))
                             .background(colors.systemGray5)
-                            .clickable { onDownloadAttachment(message.attachmentName) }
+                            .clickable { onPreviewAttachment(message.attachmentName, message.attachmentSizeLabel ?: "PDF Document") }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -345,12 +403,12 @@ fun ThreadReaderScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(message.attachmentName, style = IosTypography.subheadline, fontWeight = FontWeight.SemiBold, color = colors.content)
                             Text(
-                                text = "${message.attachmentSizeLabel ?: "PDF Document"} · Tap to download (Live Update)",
+                                text = "${message.attachmentSizeLabel ?: "PDF Document"} · Tap to Quick Look",
                                 style = IosTypography.caption1,
                                 color = colors.secondaryContent
                             )
                         }
-                        SfIcon("arrow.down.circle", null, size = 18.dp, tint = colors.accent)
+                        SfIcon("chevron.right", null, size = 13.dp, tint = colors.tertiaryContent)
                     }
                 }
             }

@@ -79,6 +79,7 @@ import io.github.neoruaa.glasmio.ui.GlasmioSheetTopToolbar
 import io.github.neoruaa.glasmio.ui.GlasmioSheetToolbarButton
 import io.github.neoruaa.glasmio.ui.GlasmioTextField
 import io.github.neoruaa.glasmio.ui.LocalGlasmioSheetContentPadding
+import io.github.neoruaa.glasmio.ui.rememberGlasmioSheetState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -194,8 +195,11 @@ fun Ios27PhotoPickerSheet(
         if (activeAlbum == null) photos else photos.filter { it.album == activeAlbum }
     }
 
+    val photoSheetState = rememberGlasmioSheetState(skipPartiallyExpanded = false, mediumHeight = 470.dp)
     GlasmioBottomSheet(
         visible = visible,
+        skipPartiallyExpanded = false,
+        sheetState = photoSheetState,
         onDismissRequest = onDismiss,
         title = activeAlbum ?: "Photos",
         topBar = {
@@ -502,8 +506,11 @@ fun Ios27DocumentPickerSheet(
 
     val sheetTitle = if (tab == 0) "Files" else currentDir.name.ifBlank { "Device Storage" }
 
+    val docSheetState = rememberGlasmioSheetState(skipPartiallyExpanded = false, mediumHeight = 480.dp)
     GlasmioBottomSheet(
         visible = visible,
+        skipPartiallyExpanded = false,
+        sheetState = docSheetState,
         onDismissRequest = onDismiss,
         title = sheetTitle,
         topBar = {

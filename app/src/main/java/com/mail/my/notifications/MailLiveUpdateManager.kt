@@ -18,10 +18,11 @@ import com.mail.my.R
 
 /**
  * Native Android 16 (API 36+) Live Updates Manager for My Mail v2:
- *  - Promotes ongoing time-sensitive updates (OTP + Copy button, Undo Send countdown,
- *    Attachment Download/Upload, Mailbox Sync) to the status-bar Live Update pill & lock screen!
- *  - Uses Android 16 `EXTRA_REQUEST_PROMOTED_ONGOING`, `setShortCriticalText(...)`, and
- *    `Notification.ProgressStyle` safely on API 36+, with clean fallback on Android 12–15.
+ *  - Uses crisp monochrome `R.drawable.ic_stat_mymail` for the status-bar Live Update pill
+ *    AND `R.mipmap.ic_launcher` as `largeIcon` so the expanded card also shows the app logo cleanly!
+ *  - Uses Android's native SystemUI chronometer (`setUsesChronometer(true)` + `setChronometerCountDown(true)`
+ *    + `setWhen(endTimeMs)` + `setTimeoutAfter(...)`) so countdowns tick smoothly even in background
+ *    and NEVER freeze at 38s!
  */
 object MailLiveUpdateManager {
     private const val TAG = "MyMailLiveUpdate"
@@ -31,7 +32,6 @@ object MailLiveUpdateManager {
     const val NOTIF_ID_OTP = 2601
     const val NOTIF_ID_UNDO_SEND = 2602
     const val NOTIF_ID_TRANSFER = 2603
-    const val NOTIF_ID_SYNC = 2604
 
     @Volatile var onOtpCopied: ((String) -> Unit)? = null
     @Volatile var onUndoSendFromNotification: (() -> Unit)? = null
@@ -105,13 +105,11 @@ object MailLiveUpdateManager {
         )
 
         if (Build.VERSION.SDK_INT >= 36) {
-            // 1. Status-bar Live Update pill text (`setShortCriticalText`)
             runCatching {
                 val m = Notification.Builder::class.java.getMethod("setShortCriticalText", CharSequence::class.java)
                 m.invoke(builder, shortCriticalText)
             }.onFailure { Log.d(TAG, "setShortCriticalText fallback: ${it.message}") }
 
-            // 2. Android 16 `Notification.ProgressStyle` segmented progress bar
             runCatching {
                 val psClass = Class.forName("android.app.Notification\$ProgressStyle")
                 val segClass = Class.forName("android.app.Notification\$ProgressStyle\$Segment")
@@ -132,12 +130,13 @@ object MailLiveUpdateManager {
 
     /**
      * Posts/updates an Android 16 Live Update pill displaying the OTP code directly in the status bar
-     * with a one-tap **Copy OTP** action button!
+     * with a native SystemUI countdown chronometer (never freezes in background!) and one-tap **Copy** button!
      */
     fun showOtpLiveUpdate(
         context: Context,
         sender: String,
         otpCode: String,
+        endTimeMillis: Long,
         remainingSec: Int = 120,
         totalSec: Int = 120
     ): Boolean {
@@ -180,11 +179,19 @@ object MailLiveUpdateManager {
         ).build()
 
         val elapsed = (totalSec - remainingSec).coerceIn(0, totalSec)
+        val remainingMs = (endTimeMillis - System.currentTimeMillis()).coerceAtLeast(1000L)
+
         val builder = Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_mymail)
+            .setLargeIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
             .setContentTitle("OTP: $otpCode")
-            .setContentText("$sender · Expires in ${remainingSec}s")
-            .setSubText("Verification Code")
+            .setContentText("$sender · Verification Code")
+            .setSubText("Live OTP")
+            .setWhen(endTimeMillis)
+            .setShowWhen(true)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            .setTimeoutAfter(remainingMs)
             .setContentIntent(contentOpenIntent(context))
             .addAction(copyAction)
             .addAction(dismissAction)
@@ -202,12 +209,10 @@ object MailLiveUpdateManager {
         return true
     }
 
-    /**
-     * Posts/updates an Android 16 Live Update countdown for `Undo Send` with an instant **Undo** button!
-     */
     fun showUndoSendLiveUpdate(
         context: Context,
         subject: String,
+        endTimeMillis: Long,
         remainingSec: Int,
         totalSec: Int = 8
     ): Boolean {
@@ -232,11 +237,19 @@ object MailLiveUpdateManager {
         ).build()
 
         val progress = (totalSec - remainingSec).coerceIn(0, totalSec)
+        val remainingMs = (endTimeMillis - System.currentTimeMillis()).coerceAtLeast(1000L)
+
         val builder = Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Sending Mail · ${remainingSec}s")
+            .setSmallIcon(R.drawable.ic_stat_mymail)
+            .setLargeIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
+            .setContentTitle("Sending Mail")
             .setContentText(subject)
             .setSubText("Tap Undo to cancel")
+            .setWhen(endTimeMillis)
+            .setShowWhen(true)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            .setTimeoutAfter(remainingMs)
             .setContentIntent(contentOpenIntent(context))
             .addAction(undoAction)
             .setColor(0xFF34C759.toInt())
@@ -253,9 +266,6 @@ object MailLiveUpdateManager {
         return true
     }
 
-    /**
-     * Posts/updates an Android 16 Live Update for PDF/attachment download or upload!
-     */
     fun showTransferLiveUpdate(
         context: Context,
         fileName: String,
@@ -283,7 +293,8 @@ object MailLiveUpdateManager {
 
         val verb = if (isUpload) "Uploading" else "Downloading"
         val builder = Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_mymail)
+            .setLargeIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
             .setContentTitle("$verb $fileName")
             .setContentText("$progressPct% complete")
             .setContentIntent(contentOpenIntent(context))

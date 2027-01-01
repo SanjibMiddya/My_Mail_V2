@@ -62,6 +62,8 @@ import io.github.neoruaa.glasmio.ui.GlasmioSheetTopToolbar
 import io.github.neoruaa.glasmio.ui.GlasmioSheetToolbarButton
 import io.github.neoruaa.glasmio.ui.GlasmioTextField
 import io.github.neoruaa.glasmio.ui.LocalGlasmioSheetContentPadding
+import io.github.neoruaa.glasmio.ui.GlasmioActionSheetContent
+import io.github.neoruaa.glasmio.ui.rememberGlasmioSheetState
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -84,8 +86,11 @@ fun FiltersSheet(
         if (visible) draft = config
     }
 
+    val filtersSheetState = rememberGlasmioSheetState(skipPartiallyExpanded = false, mediumHeight = 440.dp)
     GlasmioBottomSheet(
         visible = visible,
+        skipPartiallyExpanded = false,
+        sheetState = filtersSheetState,
         onDismissRequest = onDismiss,
         title = "Filters",
         topBarBlurProgress = rememberGlasmioHeaderScrollEdge(listState, 8.dp),
@@ -312,8 +317,11 @@ fun CategorizeSenderSheet(
 ) {
     val colors = GlasmioTheme.colors
     val listState = rememberLazyListState()
+    val catSheetState = rememberGlasmioSheetState(skipPartiallyExpanded = false, mediumHeight = 430.dp)
     GlasmioBottomSheet(
         visible = visible,
+        skipPartiallyExpanded = false,
+        sheetState = catSheetState,
         onDismissRequest = onDismiss,
         title = senderName,
         topBar = {
@@ -602,8 +610,10 @@ fun NewMailboxSheet(
         }
     }
 
+    val fixedMailboxState = rememberGlasmioSheetState(skipPartiallyExpanded = true, dragEnabled = false)
     GlasmioBottomSheet(
         visible = visible,
+        sheetState = fixedMailboxState,
         onDismissRequest = onDismiss,
         title = "New Mailbox",
         topBar = {
@@ -693,8 +703,11 @@ fun ReaderReplyActionSheet(
     val listState = rememberLazyListState()
     if (message == null) return
 
+    val moreSheetState = rememberGlasmioSheetState(skipPartiallyExpanded = false, mediumHeight = 500.dp)
     GlasmioBottomSheet(
         visible = visible,
+        skipPartiallyExpanded = false,
+        sheetState = moreSheetState,
         onDismissRequest = onDismiss,
         title = message.senderName,
         topBar = {

@@ -1,6 +1,14 @@
 package com.mail.my.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,16 +19,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,39 +38,52 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.capsule.ContinuousRoundedRectangle
+import com.kyant.shapes.Capsule
 import com.mail.my.data.model.AttachmentDraft
 import com.mail.my.data.model.DraftSnapshot
 import com.mail.my.data.model.MailAccount
+import com.mail.my.ui.components.DocumentPreviewRequest
 import com.mail.my.ui.components.Ios27DocumentPickerSheet
 import com.mail.my.ui.components.Ios27PhotoPickerSheet
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.systemGray5
+import io.github.neoruaa.glasmio.glass.GlassEmphasis
+import io.github.neoruaa.glasmio.glass.GlassSurface
+import io.github.neoruaa.glasmio.glass.GlassSurfaceStyle
+import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.preference.GlasmioSwitchPreference
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioHeaderScrollEdge
-import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
-import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
-import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
+import io.github.neoruaa.glasmio.ui.GlasmioActionSheetContent
 import io.github.neoruaa.glasmio.ui.GlasmioBottomSheet
 import io.github.neoruaa.glasmio.ui.GlasmioDatePicker
 import io.github.neoruaa.glasmio.ui.GlasmioDatePickerMode
 import io.github.neoruaa.glasmio.ui.GlasmioDatePickerStyle
 import io.github.neoruaa.glasmio.ui.GlasmioEditableText
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
+import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import io.github.neoruaa.glasmio.ui.GlasmioPopUpButton
 import io.github.neoruaa.glasmio.ui.GlasmioSheetCardList
@@ -69,22 +91,25 @@ import io.github.neoruaa.glasmio.ui.GlasmioSheetTopToolbar
 import io.github.neoruaa.glasmio.ui.GlasmioSheetToolbarButton
 import io.github.neoruaa.glasmio.ui.GlasmioTextField
 import io.github.neoruaa.glasmio.ui.LocalGlasmioSheetContentPadding
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.LocalDateTime
+import kotlin.math.roundToInt
 
 /**
- * Full Apple Mail iOS 27 Compose Sheet (`4331.jpg`, `4324.jpg`, `4323.jpg`, `4321.jpg`, `4320.jpg`):
- *  - `×` shows native `Delete Draft | Save Draft | Minimize` options when non-empty.
- *  - `From:` account selector via native `GlasmioPopUpButton`.
- *  - `Notify Me` bell icon on Subject row.
- *  - Native `Format (Aa)` toolbar (`B`, `I`, `U`, `S`, text size `- / +`, color swatches, align).
- *  - 3D iOS 27 Photo Picker & 3D iOS 27 Documents Picker sheets (ZERO Android system picker!).
- *  - Native iOS Wheel `GlasmioDatePicker` for `Send Later`.
+ * Full Apple Mail iOS 27 Compose Sheet:
+ *  - Single crisp prominent blue Send button (`GlasmioIconButton(emphasis = GlassEmphasis.Prominent)`, ZERO double ring!).
+ *  - Floating iOS 27 Liquid Glass bottom utility pill (`GlassSurface(shape = Capsule(), nativeNavigationFlex = true)`).
+ *  - Latest Microsoft Outlook Desktop-style smooth gliding caret & subtle typing flow in Compose body ONLY!
+ *  - Fit-content native `GlasmioActionSheetContent` for `Delete Draft | Save Draft | Cancel`.
+ *  - Native 3D iOS 27 Photo & Documents Pickers + tapping any attachment opens `DocumentViewerSheet`!
  */
 @Composable
 fun ComposeSheet(
     visible: Boolean,
     accounts: List<MailAccount>,
     initialDraft: DraftSnapshot?,
+    onPreviewAttachment: (DocumentPreviewRequest) -> Unit,
     onDismissDiscard: () -> Unit,
     onMinimizeDraft: (DraftSnapshot) -> Unit,
     onSaveDraft: (DraftSnapshot) -> Unit,
@@ -112,7 +137,7 @@ fun ComposeSheet(
     var sendLater by remember { mutableStateOf(false) }
     var scheduleAt by remember { mutableStateOf(LocalDateTime.now().plusHours(2).withSecond(0).withNano(0)) }
 
-    var showDiscardDialog by remember { mutableStateOf(false) }
+    var showDiscardActionSheet by remember { mutableStateOf(false) }
     var showPhotoPicker by remember { mutableStateOf(false) }
     var showDocPicker by remember { mutableStateOf(false) }
 
@@ -158,13 +183,13 @@ fun ComposeSheet(
                 navigation = {
                     GlasmioSheetToolbarButton(
                         onClick = {
-                            if (hasContent) showDiscardDialog = true else onDismissDiscard()
+                            if (hasContent) showDiscardActionSheet = true else onDismissDiscard()
                         }
                     ) { SfIcon("xmark", "Close") }
                 },
                 actions = {
-                    GlasmioSheetToolbarButton(
-                        enabled = toText.isNotBlank() || subjectText.isNotBlank() || bodyField.text.isNotBlank(),
+                    // Single crisp iOS 27 Prominent Blue Send button (ZERO double ring!)
+                    GlasmioIconButton(
                         onClick = {
                             onSend(
                                 fromAcc?.id ?: accounts.firstOrNull()?.id.orEmpty(),
@@ -174,32 +199,29 @@ fun ComposeSheet(
                                 attachments.toList(),
                                 sendLater
                             )
-                        }
+                        },
+                        enabled = toText.isNotBlank() || subjectText.isNotBlank() || bodyField.text.isNotBlank(),
+                        style = GlassSurfaceStyle.Navigation,
+                        emphasis = GlassEmphasis.Prominent
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(colors.accent),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            SfIcon("arrow.up", "Send", size = 16.dp, tint = Color.White, weight = FontWeight.Bold)
-                        }
+                        SfIcon("arrow.up", "Send", size = 18.dp, tint = Color.White, weight = FontWeight.Bold)
                     }
                 }
             )
         }
     ) {
         val sheetPadding = LocalGlasmioSheetContentPadding.current
-        Column(Modifier.fillMaxWidth().weight(1f)) {
+        val sheetBackdrop = LocalGlassBackdrop.current
+
+        Box(Modifier.fillMaxWidth().weight(1f)) {
             GlasmioSheetCardList(
-                modifier = Modifier.fillMaxWidth().weight(1f),
+                modifier = Modifier.fillMaxWidth(),
                 state = listState,
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
                     top = sheetPadding.calculateTopPadding() + 8.dp,
-                    bottom = 12.dp
+                    bottom = sheetPadding.calculateBottomPadding() + (if (showFormatBar) 186.dp else 94.dp)
                 )
             ) {
                 item(key = "compose_headers") {
@@ -252,7 +274,7 @@ fun ComposeSheet(
                     }
                 }
 
-                // Attached Photos & Documents chips (from our 3D iOS 27 Pickers!)
+                // Attached Photos & Documents chips -> tap any chip to open 3D Quick Look Document Viewer!
                 if (attachments.isNotEmpty()) {
                     item(key = "compose_attachments") {
                         Row(
@@ -265,6 +287,9 @@ fun ComposeSheet(
                                         .clip(ContinuousRoundedRectangle(14.dp))
                                         .background(colors.elevatedBackground)
                                         .border(0.75.dp, colors.separator, ContinuousRoundedRectangle(14.dp))
+                                        .clickable {
+                                            onPreviewAttachment(DocumentPreviewRequest(att.name, att.sizeLabel, att.uriString))
+                                        }
                                         .padding(horizontal = 11.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(7.dp)
@@ -272,7 +297,7 @@ fun ComposeSheet(
                                     SfIcon(if (att.isImage) "photo" else "doc.text", null, size = 15.dp, tint = colors.accent)
                                     Column {
                                         Text(att.name, style = IosTypography.caption1, fontWeight = FontWeight.SemiBold, color = colors.content, maxLines = 1)
-                                        Text(att.sizeLabel, style = IosTypography.caption2, color = colors.secondaryContent)
+                                        Text("${att.sizeLabel} · Preview", style = IosTypography.caption2, color = colors.secondaryContent)
                                     }
                                     SfIcon(
                                         systemName = "xmark.circle.fill",
@@ -287,7 +312,6 @@ fun ComposeSheet(
                     }
                 }
 
-                // Send Later Schedule Section
                 if (sendLater) {
                     item(key = "compose_schedule") {
                         GlasmioGroupedList {
@@ -313,7 +337,7 @@ fun ComposeSheet(
                     }
                 }
 
-                // Message Body with Live Format Styling (`Aa`)
+                // Compose Body with Latest Outlook Desktop Smooth Gliding Cursor & Typing Flow!
                 item(key = "compose_body") {
                     val resolvedColor = if (textTint == Color.Unspecified) colors.content else textTint
                     val decoration = when {
@@ -332,145 +356,329 @@ fun ComposeSheet(
                     )
 
                     GlasmioGroupedList {
-                        Box(
+                        SmoothOutlookComposeEditor(
+                            value = bodyField,
+                            onValueChange = { bodyField = it },
+                            textStyle = bodyStyle,
+                            placeholder = "Write your message…",
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 210.dp)
+                                .heightIn(min = 230.dp)
                                 .padding(16.dp)
-                        ) {
-                            if (bodyField.text.isEmpty()) {
-                                Text("Write your message…", style = IosTypography.body, color = colors.tertiaryContent)
-                            }
-                            GlasmioEditableText(
-                                value = bodyField,
-                                onValueChange = { bodyField = it },
-                                singleLine = false,
-                                textStyle = bodyStyle,
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp)
-                            )
-                        }
+                        )
                     }
                 }
             }
 
-            // Expandable Apple Mail `Format` (`Aa`) Toolbar (`4321.jpg` / `4320.jpg`!)
-            AnimatedVisibility(visible = showFormatBar) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(colors.elevatedBackground)
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FormatToggleChip("bold", isBold, Modifier.weight(1f)) { isBold = !isBold }
-                        FormatToggleChip("italic", isItalic, Modifier.weight(1f)) { isItalic = !isItalic }
-                        FormatToggleChip("underline", isUnderline, Modifier.weight(1f)) { isUnderline = !isUnderline }
-                        FormatToggleChip("strikethrough", isStrike, Modifier.weight(1f)) { isStrike = !isStrike }
-                        FormatToggleChip("minus", false, Modifier.weight(0.8f)) { bodySizeDelta = (bodySizeDelta - 2).coerceAtLeast(-4) }
-                        FormatToggleChip("plus", false, Modifier.weight(0.8f)) { bodySizeDelta = (bodySizeDelta + 2).coerceAtMost(7) }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(
-                                Color.Unspecified,
-                                Color(0xFF007AFF),
-                                Color(0xFF34C759),
-                                Color(0xFFFF9500),
-                                Color(0xFFFF3B30),
-                                Color(0xFFAF52DE)
-                            ).forEach { swatch ->
-                                val drawCol = if (swatch == Color.Unspecified) colors.content else swatch
-                                val selected = textTint == swatch
-                                Box(
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .clip(CircleShape)
-                                        .background(drawCol)
-                                        .border(if (selected) 2.dp else 0.dp, colors.accent, CircleShape)
-                                        .clickable { textTint = swatch }
-                                )
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FormatToggleChip("text.alignleft", textAlign == TextAlign.Start, Modifier.size(34.dp)) { textAlign = TextAlign.Start }
-                            FormatToggleChip("text.aligncenter", textAlign == TextAlign.Center, Modifier.size(34.dp)) { textAlign = TextAlign.Center }
-                            FormatToggleChip("text.alignright", textAlign == TextAlign.End, Modifier.size(34.dp)) { textAlign = TextAlign.End }
-                        }
-                    }
-                }
-            }
-
-            // Bottom Compose Accessory Bar (`Aa` Format | 3D Photo Picker | 3D Documents Picker | Send Later)
-            HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
-            Row(
+            // Floating iOS 27 Liquid Glass Bottom Utility Capsule (fixes Flaw #6!)
+            Column(
                 modifier = Modifier
+                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .padding(
                         start = 16.dp,
                         end = 16.dp,
-                        top = 8.dp,
-                        bottom = sheetPadding.calculateBottomPadding() + 10.dp
+                        bottom = sheetPadding.calculateBottomPadding() + 12.dp
                     ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AccessoryPill("textformat", showFormatBar) { showFormatBar = !showFormatBar }
-                    AccessoryPill("photo.on.rectangle", false) { showPhotoPicker = true }
-                    AccessoryPill("paperclip", false) { showDocPicker = true }
-                    AccessoryPill("clock", sendLater) { sendLater = !sendLater }
+                AnimatedVisibility(visible = showFormatBar) {
+                    GlassSurface(
+                        backdrop = sheetBackdrop,
+                        shape = ContinuousRoundedRectangle(22.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FormatToggleChip("bold", isBold, Modifier.weight(1f)) { isBold = !isBold }
+                                FormatToggleChip("italic", isItalic, Modifier.weight(1f)) { isItalic = !isItalic }
+                                FormatToggleChip("underline", isUnderline, Modifier.weight(1f)) { isUnderline = !isUnderline }
+                                FormatToggleChip("strikethrough", isStrike, Modifier.weight(1f)) { isStrike = !isStrike }
+                                FormatToggleChip("minus", false, Modifier.weight(0.8f)) { bodySizeDelta = (bodySizeDelta - 2).coerceAtLeast(-4) }
+                                FormatToggleChip("plus", false, Modifier.weight(0.8f)) { bodySizeDelta = (bodySizeDelta + 2).coerceAtMost(7) }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(
+                                        Color.Unspecified,
+                                        Color(0xFF007AFF),
+                                        Color(0xFF34C759),
+                                        Color(0xFFFF9500),
+                                        Color(0xFFFF3B30),
+                                        Color(0xFFAF52DE)
+                                    ).forEach { swatch ->
+                                        val drawCol = if (swatch == Color.Unspecified) colors.content else swatch
+                                        val selected = textTint == swatch
+                                        Box(
+                                            modifier = Modifier
+                                                .size(24.dp)
+                                                .clip(CircleShape)
+                                                .background(drawCol)
+                                                .border(if (selected) 2.dp else 0.dp, colors.accent, CircleShape)
+                                                .clickable { textTint = swatch }
+                                        )
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    FormatToggleChip("text.alignleft", textAlign == TextAlign.Start, Modifier.size(34.dp)) { textAlign = TextAlign.Start }
+                                    FormatToggleChip("text.aligncenter", textAlign == TextAlign.Center, Modifier.size(34.dp)) { textAlign = TextAlign.Center }
+                                    FormatToggleChip("text.alignright", textAlign == TextAlign.End, Modifier.size(34.dp)) { textAlign = TextAlign.End }
+                                }
+                            }
+                        }
+                    }
                 }
-                if (hasContent) {
-                    Text(
-                        text = "Minimize",
-                        style = IosTypography.footnote,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.accent,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable { onMinimizeDraft(snapshot()) }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
+
+                // True iOS 27 Floating Liquid Glass Utility Pill (`Aa | Photo | Attach | Schedule`) + Minimize Pill
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    GlassSurface(
+                        backdrop = sheetBackdrop,
+                        shape = Capsule(),
+                        nativeNavigationFlex = true,
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            ComposePillIcon("textformat", showFormatBar) { showFormatBar = !showFormatBar }
+                            ComposePillIcon("photo.on.rectangle", false) { showPhotoPicker = true }
+                            ComposePillIcon("paperclip", false) { showDocPicker = true }
+                            ComposePillIcon("clock", sendLater) { sendLater = !sendLater }
+                        }
+                    }
+
+                    if (hasContent) {
+                        GlassSurface(
+                            backdrop = sheetBackdrop,
+                            shape = Capsule(),
+                            nativeNavigationFlex = true,
+                            onClick = { onMinimizeDraft(snapshot()) },
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                SfIcon("chevron.down", null, size = 13.dp, tint = colors.accent)
+                                Text(
+                                    text = "Minimize",
+                                    style = IosTypography.subheadline,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = LocalContentColor.current
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
-    // Native 3D iOS 27 Photo Library Sheet (NO Android System Picker!)
+    // Native 3D Medium->Large iOS 27 Photo Library Sheet
     Ios27PhotoPickerSheet(
         visible = showPhotoPicker,
         onDismiss = { showPhotoPicker = false },
         onAttachPhotos = { picked -> attachments.addAll(picked) }
     )
 
-    // Native 3D iOS 27 Documents / Files Sheet (NO Android System Picker!)
+    // Native 3D Medium->Large iOS 27 Documents / Files Sheet
     Ios27DocumentPickerSheet(
         visible = showDocPicker,
         onDismiss = { showDocPicker = false },
         onAttachDocument = { doc -> attachments.add(doc) }
     )
 
-    // Delete Draft / Save Draft Native Alert (`4323.jpg`!)
-    GlasmioAlertDialog(
-        visible = showDiscardDialog,
-        onDismissRequest = { showDiscardDialog = false },
-        title = "Discard Draft?",
-        message = "Save this draft to continue later or delete it.",
-        buttons = listOf(
-            GlasmioAlertButtonSpec("Delete Draft", { showDiscardDialog = false; onDismissDiscard() }, GlasmioAlertButtonRole.Destructive),
-            GlasmioAlertButtonSpec("Save Draft", { showDiscardDialog = false; onSaveDraft(snapshot()) }, GlasmioAlertButtonRole.Default),
-            GlasmioAlertButtonSpec("Cancel", { showDiscardDialog = false }, GlasmioAlertButtonRole.Cancel)
-        )
+    // Native Compact Fit-Content Action Sheet for `Delete Draft | Save Draft | Cancel` (`4323.jpg`!)
+    GlasmioBottomSheet(
+        visible = showDiscardActionSheet,
+        fitContent = true,
+        onDismissRequest = { showDiscardActionSheet = false },
+        title = "Draft"
+    ) {
+        GlasmioActionSheetContent(
+            title = headerTitle,
+            message = "Save this draft to continue later or delete it."
+        ) {
+            GlasmioGroupedList {
+                GlasmioListRow(
+                    title = "Delete Draft",
+                    systemName = "trash",
+                    titleColor = colors.destructive,
+                    showTopSeparator = false,
+                    showDisclosure = false,
+                    onClick = {
+                        showDiscardActionSheet = false
+                        onDismissDiscard()
+                    }
+                )
+                GlasmioListRow(
+                    title = "Save Draft",
+                    systemName = "doc.text",
+                    showDisclosure = false,
+                    onClick = {
+                        showDiscardActionSheet = false
+                        onSaveDraft(snapshot())
+                    }
+                )
+                GlasmioListRow(
+                    title = "Cancel",
+                    showDisclosure = false,
+                    onClick = { showDiscardActionSheet = false }
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Latest Microsoft Outlook Desktop-inspired smooth gliding caret & subtle typing animation (Compose body ONLY!):
+ * - Hides the harsh snapping system caret (`Color.Transparent`) when collapsed & focused.
+ * - Renders a silky spring-gliding accent caret that smoothly tracks `TextLayoutResult.getCursorRect(selection.end)`
+ *   as you type or jump between lines, with a soft breathing idle pulse and crisp micro-stretch on every keystroke!
+ */
+@Composable
+private fun SmoothOutlookComposeEditor(
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
+    textStyle: TextStyle,
+    placeholder: String,
+    modifier: Modifier = Modifier
+) {
+    val colors = GlasmioTheme.colors
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+
+    var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var focused by remember { mutableStateOf(false) }
+    var isActivelyTyping by remember { mutableStateOf(false) }
+
+    val caretX = remember { Animatable(0f) }
+    val caretY = remember { Animatable(0f) }
+    val caretH = remember { Animatable(with(density) { 21.dp.toPx() }) }
+    val keystrokePulse = remember { Animatable(1f) }
+    var caretInitialized by remember { mutableStateOf(false) }
+
+    // Smooth Outlook-like idle breathing blink
+    val infinite = rememberInfiniteTransition(label = "outlook_caret_breathe")
+    val idleBreath by infinite.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.12f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 540, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "caret_alpha"
     )
+
+    // Trigger micro-pulse & pause blink while typing
+    LaunchedEffect(value.text, value.selection) {
+        if (!focused) return@LaunchedEffect
+        isActivelyTyping = true
+        scope.launch {
+            keystrokePulse.snapTo(1.16f)
+            keystrokePulse.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 560f))
+        }
+        delay(550L)
+        isActivelyTyping = false
+    }
+
+    // Glide the caret smoothly to every new character / line position!
+    LaunchedEffect(layoutResult, value.selection, value.text, focused) {
+        val lr = layoutResult ?: return@LaunchedEffect
+        if (!focused || !value.selection.collapsed) return@LaunchedEffect
+        val idx = value.selection.end.coerceIn(0, lr.layoutInput.text.length)
+        val rect = runCatching { lr.getCursorRect(idx) }.getOrNull() ?: return@LaunchedEffect
+        val targetH = (rect.bottom - rect.top).coerceAtLeast(with(density) { 18.dp.toPx() })
+        if (!caretInitialized) {
+            caretX.snapTo(rect.left)
+            caretY.snapTo(rect.top)
+            caretH.snapTo(targetH)
+            caretInitialized = true
+        } else {
+            val glideSpec = spring<Float>(dampingRatio = 0.84f, stiffness = 780f)
+            launch { caretX.animateTo(rect.left, glideSpec) }
+            launch { caretY.animateTo(rect.top, glideSpec) }
+            launch { caretH.animateTo(targetH, glideSpec) }
+        }
+    }
+
+    val useCustomGlideCaret = focused && value.selection.collapsed && layoutResult != null
+
+    Box(modifier = modifier) {
+        if (value.text.isEmpty()) {
+            Text(
+                text = placeholder,
+                style = IosTypography.body,
+                color = colors.tertiaryContent
+            )
+        }
+        GlasmioEditableText(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = false,
+            textStyle = textStyle,
+            cursorBrush = SolidColor(if (useCustomGlideCaret) Color.Transparent else colors.accent),
+            onTextLayout = { layoutResult = it },
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 195.dp)
+                .onFocusChanged { focused = it.isFocused }
+        )
+
+        if (useCustomGlideCaret) {
+            val caretAlpha = if (isActivelyTyping) 1f else idleBreath
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(caretX.value.roundToInt(), caretY.value.roundToInt()) }
+                    .width(2.2.dp)
+                    .height(with(density) { caretH.value.toDp() })
+                    .graphicsLayer {
+                        alpha = caretAlpha
+                        scaleY = keystrokePulse.value
+                    }
+                    .clip(CircleShape)
+                    .background(colors.accent)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ComposePillIcon(
+    symbol: String,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = GlasmioTheme.colors
+    val tint = if (active) colors.accent else LocalContentColor.current
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(if (active) colors.accent.copy(alpha = 0.18f) else Color.Transparent)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        SfIcon(symbol, null, size = 18.dp, tint = tint)
+    }
 }
 
 @Composable
@@ -490,24 +698,5 @@ private fun FormatToggleChip(
         contentAlignment = Alignment.Center
     ) {
         SfIcon(symbol, null, size = 15.dp, tint = if (active) Color.White else colors.content)
-    }
-}
-
-@Composable
-private fun AccessoryPill(
-    symbol: String,
-    active: Boolean,
-    onClick: () -> Unit
-) {
-    val colors = GlasmioTheme.colors
-    Box(
-        modifier = Modifier
-            .size(38.dp)
-            .clip(CircleShape)
-            .background(if (active) colors.accent.copy(alpha = 0.16f) else colors.systemGray5)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        SfIcon(symbol, null, size = 18.dp, tint = if (active) colors.accent else colors.content)
     }
 }

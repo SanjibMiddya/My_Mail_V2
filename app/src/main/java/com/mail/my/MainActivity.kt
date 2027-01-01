@@ -85,6 +85,8 @@ import com.mail.my.notifications.MailLiveUpdateManager
 import com.mail.my.ui.components.AboutCategoriesSheet
 import com.mail.my.ui.components.AddAccountFlowSheet
 import com.mail.my.ui.components.CategorizeSenderSheet
+import com.mail.my.ui.components.DocumentPreviewRequest
+import com.mail.my.ui.components.DocumentViewerSheet
 import com.mail.my.ui.components.FiltersSheet
 import com.mail.my.ui.components.LiquidGlassToastHost
 import com.mail.my.ui.components.NewMailboxSheet
@@ -114,6 +116,13 @@ import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
 import io.github.neoruaa.glasmio.glass.GlasmioToolbarContactRow
 import io.github.neoruaa.glasmio.glass.GlasmioTopBarEffect
 import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
+import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
+import io.github.neoruaa.glasmio.glass.progressiveBlurBackdrop
+import io.github.neoruaa.glasmio.glass.glasmioMenuAnchor
+import com.kyant.shapes.Capsule
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.LocalContentColor
 import io.github.neoruaa.glasmio.glass.LocalGlasmioTopBarEffect
 import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import io.github.neoruaa.glasmio.glass.rememberDetachedSharedGlassBackdrop
@@ -159,7 +168,7 @@ import kotlinx.coroutines.launch
 
 private const val ROUTE_MAILBOXES = "mailboxes"
 private const val ROUTE_INBOX = "inbox"
-private const val ROUTE_READER_PREFIX = "reader|"
+private const val ROUTE_READER = "reader"
 private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_GLASS_STUDIO = "glass_studio"
 
@@ -227,7 +236,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
     var dynamicTypeSize by remember { mutableStateOf(IosDynamicTypeSize.Large) }
     var adaptiveGlass by remember { mutableStateOf(true) }
     var glassDiffusion by remember { mutableFloatStateOf(0.5f) }
-    var progressiveTopBarBlur by remember { mutableStateOf(false) }
+    var progressiveTopBarBlur by remember { mutableStateOf(true) }
     var reduceTransparency by remember { mutableStateOf(false) }
     var hdrEffects by remember { mutableStateOf(false) }
     var liveUpdatesEnabled by remember { mutableStateOf(true) }
@@ -329,6 +338,11 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
 
     // Menus & Sheets state
     val inboxMenuAnchor = rememberGlasmioMenuAnchorState()
+    val readerReplyMenuAnchor = rememberGlasmioMenuAnchorState()
+    var readerReplyMenuOpen by remember { mutableStateOf(false) }
+    var activeReaderMessageId by remember { mutableStateOf<String?>(null) }
+    var readerStepDirection by remember { mutableIntStateOf(1) }
+    var docPreviewRequest by remember { mutableStateOf<DocumentPreviewRequest?>(null) }
     var inboxMenuOpen by remember { mutableStateOf(false) }
     var showFiltersSheet by remember { mutableStateOf(false) }
     var showAboutCategories by remember { mutableStateOf(false) }
@@ -402,10 +416,14 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
             otpLiveJob?.cancel()
             otpLiveJob = scope.launch {
                 val total = 120
-                for (rem in total downTo 1) {
-                    if (!isActive) break
-                    MailLiveUpdateManager.showOtpLiveUpdate(context, sender, otpCode, rem, total)
-                    delay(1000L)
+                val endTimeMs = System.currentTimeMillis() + total * 1000L
+                MailLiveUpdateManager.showOtpLiveUpdate(context, sender, otpCode, endTimeMs, total, total)
+                // Keep progress bar smooth while foregrounded; SystemUI chronometer ticks independently in background!
+                while (isActive) {
+                    val rem = ((endTimeMs - System.currentTimeMillis()) / 1000L).toInt()
+                    if (rem <= 0) break
+                    MailLiveUpdateManager.showOtpLiveUpdate(context, sender, otpCode, endTimeMs, rem, total)
+                    delay(5000L)
                 }
                 MailLiveUpdateManager.cancel(context, MailLiveUpdateManager.NOTIF_ID_OTP)
             }
@@ -494,7 +512,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
         val old = messages.firstOrNull { it.id == id }
         if (old != null) {
             messages = messages.map { if (it.id == id) it.copy(folderName = "Archive") else it }
-            if (currentRoute == "$ROUTE_READER_PREFIX$id") popRoute()
+            if (currentRoute == ROUTE_READER && activeReaderMessageId == id) popRoute()
             toastHost.show(
                 title = "Archived",
                 body = old.subject,
@@ -509,7 +527,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
         if (removed != null) {
             val prevIdx = messages.indexOfFirst { it.id == id }.coerceAtLeast(0)
             messages = messages.filterNot { it.id == id }
-            if (currentRoute == "$ROUTE_READER_PREFIX$id") popRoute()
+            if (currentRoute == ROUTE_READER && activeReaderMessageId == id) popRoute()
             toastHost.show(
                 title = "Moved to Trash",
                 body = removed.subject,
@@ -538,7 +556,9 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
     }
     val openReader: (MailItem) -> Unit = { msg ->
         messages = messages.map { if (it.id == msg.id) it.copy(isUnread = false) else it }
-        pushRoute("$ROUTE_READER_PREFIX${msg.id}")
+        activeReaderMessageId = msg.id
+        readerStepDirection = 1
+        pushRoute(ROUTE_READER)
     }
     val openReplyCompose: (MailItem, prefix: String) -> Unit = { msg, prefix ->
         val subj = if (msg.subject.startsWith(prefix, ignoreCase = true)) msg.subject else "$prefix ${msg.subject}"
@@ -582,9 +602,8 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
             key == ROUTE_INBOX -> activeMailboxTitle
             key == ROUTE_SETTINGS -> "Settings"
             key == ROUTE_GLASS_STUDIO -> "Adaptive Glass"
-            key.startsWith(ROUTE_READER_PREFIX) -> {
-                val id = key.removePrefix(ROUTE_READER_PREFIX)
-                messages.firstOrNull { it.id == id }?.subject ?: "Message"
+            key == ROUTE_READER -> {
+                messages.firstOrNull { it.id == activeReaderMessageId }?.subject ?: "Message"
             }
             else -> "Mail"
         }
@@ -604,6 +623,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
             CompositionLocalProvider(
                 LocalGlasmioTopBarEffect provides topBarEffect,
                 LocalGlassAdaptiveLuminanceRange provides (0.2f..0.5f),
+                LocalGlassBackdrop provides bottomBackdrop,
                 LocalBlurBackdrop provides modalBackdrop
             ) {
                 Box(Modifier.fillMaxSize()) {
@@ -774,7 +794,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                         val scrollState = remember(key) {
                                             GlasmioHeaderScrollState(
                                                 collapseProgress = {
-                                                    collapseMap[key] ?: if (key.startsWith(ROUTE_READER_PREFIX) || key == ROUTE_GLASS_STUDIO) 1f else 0f
+                                                    collapseMap[key] ?: if (key == ROUTE_READER || key == ROUTE_GLASS_STUDIO) 1f else 0f
                                                 }
                                             )
                                         }
@@ -840,10 +860,9 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                 )
                                             )
 
-                                            // Thread Reader Top-Right: Authentic Apple Mail `^` / `v` Previous/Next message pill (`4330.jpg`, `4328.jpg`!)
-                                            key.startsWith(ROUTE_READER_PREFIX) -> {
-                                                val msgId = key.removePrefix(ROUTE_READER_PREFIX)
-                                                val idx = filteredMailboxMessages.indexOfFirst { it.id == msgId }
+                                            // Thread Reader Top-Right: `^` / `v` Previous/Next with vertical Up/Down animation (Flaw #5!)
+                                            key == ROUTE_READER -> {
+                                                val idx = filteredMailboxMessages.indexOfFirst { it.id == activeReaderMessageId }
                                                 val hasPrev = idx > 0
                                                 val hasNext = idx in 0 until filteredMailboxMessages.lastIndex
                                                 listOf(
@@ -857,8 +876,8 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                                 enabled = hasPrev,
                                                                 onClick = {
                                                                     if (hasPrev) {
-                                                                        val prev = filteredMailboxMessages[idx - 1]
-                                                                        backStack[backStack.lastIndex] = "$ROUTE_READER_PREFIX${prev.id}"
+                                                                        readerStepDirection = -1
+                                                                        activeReaderMessageId = filteredMailboxMessages[idx - 1].id
                                                                     }
                                                                 }
                                                             ) { SfIcon("chevron.up", null) },
@@ -869,8 +888,8 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                                 enabled = hasNext,
                                                                 onClick = {
                                                                     if (hasNext) {
-                                                                        val next = filteredMailboxMessages[idx + 1]
-                                                                        backStack[backStack.lastIndex] = "$ROUTE_READER_PREFIX${next.id}"
+                                                                        readerStepDirection = 1
+                                                                        activeReaderMessageId = filteredMailboxMessages[idx + 1].id
                                                                     }
                                                                 }
                                                             ) { SfIcon("chevron.down", null) }
@@ -904,6 +923,20 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                     bottomBar = {
                                         val searchMorph = searchTransition.progressState.value.coerceIn(0f, 1f)
                                         if (!searchOpen || searchMorph < 0.99f) {
+                                            // Native Glasmio Bottom Progressive Blur across all screens (Flaw #10!)
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomCenter)
+                                                    .fillMaxWidth()
+                                                    .height(104.dp)
+                                                    .progressiveBlurBackdrop(
+                                                        backdrop = navigationBackdrop,
+                                                        active = !reduceTransparency,
+                                                        alpha = { (1f - searchMorph).coerceIn(0f, 1f) },
+                                                        maxRadius = 12.dp,
+                                                        bottomEdge = true
+                                                    )
+                                            )
                                             GlasmioBackdropProvider(bottomBackdrop) {
                                                 Column(
                                                     modifier = Modifier
@@ -943,14 +976,8 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                             Row(
                                                                 modifier = Modifier.fillMaxWidth(),
                                                                 verticalAlignment = Alignment.CenterVertically,
-                                                                horizontalArrangement = Arrangement.SpaceBetween
+                                                                horizontalArrangement = Arrangement.End
                                                             ) {
-                                                                Text(
-                                                                    text = "Updated Just Now",
-                                                                    style = IosTypography.footnote,
-                                                                    color = colors.secondaryContent,
-                                                                    modifier = Modifier.padding(start = 6.dp)
-                                                                )
                                                                 GlasmioIconButton(
                                                                     onClick = {
                                                                         composeInitialDraft = null
@@ -1084,38 +1111,53 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                             }
                                                         }
 
-                                                        // Thread Reader Bottom Bar (`4330.jpg` / `4329.jpg`): [Trash | Archive | Reply] + Separate [Compose]!
-                                                        currentRoute.startsWith(ROUTE_READER_PREFIX) -> {
-                                                            val msgId = currentRoute.removePrefix(ROUTE_READER_PREFIX)
-                                                            val msg = messages.firstOrNull { it.id == msgId }
+                                                        // Authentic iOS 27 Reader Utility Pill (Flaw #3 & #7):
+                                                        // Unified GlassSurface capsule with clean borderless icon slots (`Trash | Archive | Reply Menu | More Sheet`) + separate `Compose`!
+                                                        currentRoute == ROUTE_READER -> {
+                                                            val msg = messages.firstOrNull { it.id == activeReaderMessageId }
                                                             if (msg != null) {
-                                                                Row(
+                                                                GlasmioToolbarContactRow(
                                                                     modifier = Modifier.fillMaxWidth(),
-                                                                    verticalAlignment = Alignment.CenterVertically,
-                                                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                                    backdrop = bottomBackdrop
                                                                 ) {
-                                                                    GlasmioBottomToolbar(
-                                                                        modifier = Modifier.weight(1f),
-                                                                        backdrop = bottomBackdrop
+                                                                    GlassSurface(
+                                                                        backdrop = bottomBackdrop,
+                                                                        shape = Capsule(),
+                                                                        nativeNavigationFlex = true,
+                                                                        modifier = Modifier.weight(1f).height(52.dp)
                                                                     ) {
-                                                                        GlasmioIconButton(
-                                                                            onClick = { confirmTrashId = msg.id },
-                                                                            backdrop = bottomBackdrop,
-                                                                            sampleBackdrop = false
-                                                                        ) { SfIcon("trash", "Trash", tint = colors.destructive) }
-                                                                        Spacer(Modifier.weight(1f))
-                                                                        GlasmioIconButton(
-                                                                            onClick = { archiveMessage(msg.id) },
-                                                                            backdrop = bottomBackdrop,
-                                                                            sampleBackdrop = false
-                                                                        ) { SfIcon("archivebox", "Archive", tint = colors.content) }
-                                                                        Spacer(Modifier.weight(1f))
-                                                                        GlasmioIconButton(
-                                                                            onClick = { replyActionTarget = msg },
-                                                                            backdrop = bottomBackdrop,
-                                                                            sampleBackdrop = false
-                                                                        ) { SfIcon("arrowshape.turn.up.left", "Reply & Actions", tint = colors.accent) }
+                                                                        val adaptiveInk = LocalContentColor.current
+                                                                        Row(
+                                                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                                                                            verticalAlignment = Alignment.CenterVertically,
+                                                                            horizontalArrangement = Arrangement.SpaceEvenly
+                                                                        ) {
+                                                                            Box(
+                                                                                modifier = Modifier.size(42.dp).clip(CircleShape).clickable { confirmTrashId = msg.id },
+                                                                                contentAlignment = Alignment.Center
+                                                                            ) { SfIcon("trash", "Trash", size = 20.dp, tint = colors.destructive) }
+
+                                                                            Box(
+                                                                                modifier = Modifier.size(42.dp).clip(CircleShape).clickable { archiveMessage(msg.id) },
+                                                                                contentAlignment = Alignment.Center
+                                                                            ) { SfIcon("archivebox", "Archive", size = 20.dp, tint = adaptiveInk) }
+
+                                                                            Box(
+                                                                                modifier = Modifier
+                                                                                    .size(42.dp)
+                                                                                    .clip(CircleShape)
+                                                                                    .glasmioMenuAnchor(readerReplyMenuAnchor, onOpenMenu = { readerReplyMenuOpen = true })
+                                                                                    .clickable { readerReplyMenuOpen = true },
+                                                                                contentAlignment = Alignment.Center
+                                                                            ) { SfIcon("arrowshape.turn.up.left", "Reply", size = 20.dp, tint = colors.accent) }
+
+                                                                            Box(
+                                                                                modifier = Modifier.size(42.dp).clip(CircleShape).clickable { replyActionTarget = msg },
+                                                                                contentAlignment = Alignment.Center
+                                                                            ) { SfIcon("ellipsis", "More Actions", size = 20.dp, tint = adaptiveInk) }
+                                                                        }
                                                                     }
+
                                                                     GlasmioIconButton(
                                                                         onClick = {
                                                                             composeInitialDraft = null
@@ -1150,7 +1192,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                                     text = draft.subject.ifBlank { "New Message" },
                                                                     style = IosTypography.subheadline,
                                                                     fontWeight = FontWeight.SemiBold,
-                                                                    color = colors.content,
+                                                                    color = LocalContentColor.current,
                                                                     maxLines = 1,
                                                                     overflow = TextOverflow.Ellipsis
                                                                 )
@@ -1258,12 +1300,12 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                         )
                                                     }
 
-                                                    entryKey.startsWith(ROUTE_READER_PREFIX) -> {
-                                                        val id = entryKey.removePrefix(ROUTE_READER_PREFIX)
-                                                        val msg = messages.firstOrNull { it.id == id }
+                                                    entryKey == ROUTE_READER -> {
+                                                        val msg = messages.firstOrNull { it.id == activeReaderMessageId }
                                                         if (msg != null) {
                                                             ThreadReaderScreen(
                                                                 message = msg,
+                                                                stepDirection = readerStepDirection,
                                                                 headerPadding = headerPadding,
                                                                 bottomPadding = 90.dp + extraDraftSpace,
                                                                 onBindPageScroll = { pageScrollMap[entryKey] = it },
@@ -1285,8 +1327,8 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                                 onPinOtpLiveUpdate = { code ->
                                                                     startOtpLiveUpdate(msg.senderName, code)
                                                                 },
-                                                                onDownloadAttachment = { fileName ->
-                                                                    startDownloadLiveUpdate(fileName)
+                                                                onPreviewAttachment = { fileName, sz ->
+                                                                    docPreviewRequest = DocumentPreviewRequest(fileName, sz, null)
                                                                 },
                                                                 onToggleVipSender = {
                                                                     val nextVip = !msg.isVip
@@ -1445,10 +1487,35 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                     }
 
                     // All Native 3D Glasmio Apple Mail Sheets!
+                    // Compact Reply Quick Menu anchored directly to the Reader Reply icon (Flaw #7!)
+                    val activeReaderMsg = messages.firstOrNull { it.id == activeReaderMessageId }
+                    if (readerReplyMenuOpen && activeReaderMsg != null) {
+                        GlasmioCascadingMenu(
+                            anchorBounds = readerReplyMenuAnchor.bounds,
+                            menuAnchorState = readerReplyMenuAnchor,
+                            title = "Reply",
+                            expandedDescription = "Reply options",
+                            collapsedDescription = "Close",
+                            onDismiss = { readerReplyMenuOpen = false },
+                            items = listOf(
+                                GlasmioCascadingMenuItem("Reply", systemName = "arrowshape.turn.up.left", onClick = { openReplyCompose(activeReaderMsg, "Re:") }),
+                                GlasmioCascadingMenuItem("Reply All", systemName = "arrowshape.turn.up.left.2", onClick = { openReplyCompose(activeReaderMsg, "Re:") }),
+                                GlasmioCascadingMenuItem("Forward", systemName = "arrowshape.turn.up.forward", onClick = { openReplyCompose(activeReaderMsg, "Fwd:") }),
+                                GlasmioCascadingMenuItem(
+                                    title = "More Actions…",
+                                    systemName = "ellipsis",
+                                    separatorBefore = true,
+                                    onClick = { replyActionTarget = activeReaderMsg }
+                                )
+                            )
+                        )
+                    }
+
                     ComposeSheet(
                         visible = composeVisible,
                         accounts = accounts,
                         initialDraft = composeInitialDraft,
+                        onPreviewAttachment = { req -> docPreviewRequest = req },
                         onDismissDiscard = {
                             composeVisible = false
                             composeInitialDraft = null
@@ -1517,11 +1584,12 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                 pendingSentMailId = id
                                 undoSendJob?.cancel()
                                 undoSendJob = scope.launch {
+                                    val endTimeMs = System.currentTimeMillis() + 8_000L
                                     for (rem in 8 downTo 1) {
                                         if (!isActive) break
                                         undoSendSeconds = rem
                                         if (liveUpdatesEnabled && MailLiveUpdateManager.hasNotificationPermission(context)) {
-                                            MailLiveUpdateManager.showUndoSendLiveUpdate(context, subj, rem, 8)
+                                            MailLiveUpdateManager.showUndoSendLiveUpdate(context, subj, endTimeMs, rem, 8)
                                         }
                                         delay(1000L)
                                     }
@@ -1709,10 +1777,17 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                         }
                     }
 
-                    // True Refractive Liquid Glass Toast Host (supports Undo / Copy pill actions!)
+                    // Built-in 3D Native iOS 27 Quick Look Document Viewer (PDF, Images, Text/Code, Any File!)
+                    DocumentViewerSheet(
+                        request = docPreviewRequest,
+                        onDownloadLiveUpdate = { fileName -> startDownloadLiveUpdate(fileName) },
+                        onDismiss = { docPreviewRequest = null }
+                    )
+
+                    // True Optical Refractive Liquid Glass Toast Host (lens + vibrancy + specular rim!)
                     LiquidGlassToastHost(
                         state = toastHost,
-                        backdrop = bottomBackdrop
+                        backdrop = navigationBackdrop
                     )
                 }
             }
