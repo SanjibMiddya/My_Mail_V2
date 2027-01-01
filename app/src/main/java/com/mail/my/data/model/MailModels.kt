@@ -9,16 +9,12 @@ enum class ThemeMode(val label: String) {
     DARK("Dark")
 }
 
-enum class MailCategory(
-    val label: String,
-    val sfSymbol: String,
-    val accentColor: Color
-) {
-    PRIMARY("Primary", "person.fill", Color(0xFF007AFF)),
-    TRANSACTIONS("Transactions", "cart.fill", Color(0xFF34C759)),
-    UPDATES("Updates", "bell.fill", Color(0xFF5856D6)),
-    PROMOTIONS("Promotions", "megaphone.fill", Color(0xFFFF2D55)),
-    ALL("All Mail", "tray.full", Color(0xFF8E8E93))
+enum class MailCategory(val label: String, val sfSymbol: String) {
+    ALL("All", "tray.full"),
+    PRIMARY("Primary", "person.fill"),
+    TRANSACTIONS("Orders", "cart.fill"),
+    UPDATES("Updates", "bell.fill"),
+    PROMOTIONS("Promos", "megaphone.fill")
 }
 
 enum class SearchScope(val label: String) {
@@ -127,7 +123,7 @@ object SampleMailData {
             senderEmail = "noreply@github.com",
             subject = "[My_Mail_V2] Native Glasmio Build Passed",
             snippet = "Workflow Build My Mail v2 Native APK completed cleanly in 42s.",
-            body = "Run #302 succeeded on branch main.\n\nArtifact: MyMail-v2-preview.apk\nFramework: Glasmio 0.1.8 Liquid Glass\nStatus: Signed & Ready.",
+            body = "Run #303 succeeded on branch main.\n\nArtifact: MyMail-v2-preview.apk\nFramework: Glasmio 0.1.8 Liquid Glass\nStatus: Signed & Ready.",
             timestampLabel = "Yesterday",
             isUnread = false,
             category = MailCategory.UPDATES,
@@ -174,6 +170,59 @@ object SampleMailData {
             isUnread = false,
             category = MailCategory.PROMOTIONS,
             avatarColor = Color(0xFFAF52DE)
+        ),
+        MailItem(
+            id = "m7",
+            accountId = "acc_work",
+            senderName = "Shriram Operations",
+            senderEmail = "ops@shriramgreen.in",
+            subject = "Dealer Onboarding Batch #14",
+            snippet = "Three new commercial EV dealer codes have been activated for Howrah branch.",
+            body = "Team,\n\nDealer codes for batch #14 are now live in ZIVA LOS. You can begin lead entries and CRIF checks immediately.\n\nRegards,\nOperations Desk",
+            timestampLabel = "Mon",
+            isUnread = false,
+            category = MailCategory.UPDATES,
+            avatarColor = Color(0xFF007AFF)
+        ),
+        MailItem(
+            id = "m8",
+            accountId = "acc_personal",
+            senderName = "IRCTC Rail Connect",
+            senderEmail = "ticketadmin@irctc.co.in",
+            subject = "Journey Reminder · Himgiri Express",
+            snippet = "Group itinerary reference saved for Howrah to Jammu Tawi departure.",
+            body = "Dear Passenger,\n\nThis is a reminder for your saved group booking checklist on 12331 Himgiri Express from Howrah Jn (HWH) to Jammu Tawi (JAT).\n\nWish you a safe journey!",
+            timestampLabel = "Sun",
+            isUnread = true,
+            isFlagged = true,
+            category = MailCategory.TRANSACTIONS,
+            avatarColor = Color(0xFF30B0C7)
+        ),
+        MailItem(
+            id = "m9",
+            accountId = "acc_personal",
+            senderName = "BookStore Kolkata",
+            senderEmail = "orders@college-street.in",
+            subject = "Dispatched: Byomkesh & Feluda Collection",
+            snippet = "Your paperback order has been packed and handed over to courier.",
+            body = "Hello,\n\nYour order containing Byomkesh Bakshi Omnibus and Feluda Samagra has been dispatched and will arrive within 2 business days.\n\nHappy reading!",
+            timestampLabel = "Dec 28",
+            isUnread = false,
+            category = MailCategory.TRANSACTIONS,
+            avatarColor = Color(0xFFFF9500)
+        ),
+        MailItem(
+            id = "m10",
+            accountId = "acc_work",
+            senderName = "Cloud Security Notice",
+            senderEmail = "security@mymail.app",
+            subject = "New Sign-in from Redmi Note 13 Pro+",
+            snippet = "Verified hardware-backed session active on HyperOS 3.",
+            body = "A sign-in to your My Mail workspace was verified from Redmi Note 13 Pro+ 5G (Howrah, West Bengal). No action is required if this was you.",
+            timestampLabel = "Dec 26",
+            isUnread = false,
+            category = MailCategory.UPDATES,
+            avatarColor = Color(0xFF34C759)
         )
     )
 }
