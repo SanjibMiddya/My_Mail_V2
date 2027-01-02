@@ -6,3 +6,13 @@
 -dontwarn top.yukonga.miuix.**
 -dontwarn io.github.nevodev.**
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+# --- My Mail v3.2: Keep Eclipse Angus Mail & Jakarta Mail / Activation Providers ---
+-keep class jakarta.mail.** { *; }
+-keep class jakarta.activation.** { *; }
+-keep class org.eclipse.angus.** { *; }
+-keep class com.sun.mail.** { *; }
+-dontwarn jakarta.mail.**
+-dontwarn jakarta.activation.**
+-dontwarn org.eclipse.angus.**
+-dontwarn javax.security.sasl.**
+-dontwarn java.beans.**

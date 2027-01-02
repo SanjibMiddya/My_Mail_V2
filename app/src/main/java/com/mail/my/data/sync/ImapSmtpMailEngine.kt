@@ -9,7 +9,14 @@ import com.mail.my.data.model.LiveUpdateKind
 import com.mail.my.data.model.MailAccount
 import com.mail.my.data.model.MailCategory
 import com.mail.my.data.model.MailItem
+import jakarta.activation.CommandMap
 import jakarta.activation.DataHandler
+import jakarta.activation.MailcapCommandMap
+import jakarta.mail.Store
+import org.eclipse.angus.mail.imap.IMAPSSLStore
+import org.eclipse.angus.mail.imap.IMAPStore
+import org.eclipse.angus.mail.smtp.SMTPSSLTransport
+import org.eclipse.angus.mail.smtp.SMTPTransport
 import jakarta.mail.Authenticator
 import jakarta.mail.Flags
 import jakarta.mail.Folder
@@ -107,25 +114,38 @@ object ImapSmtpMailEngine {
         }
     }
 
-    private fun resolveMailClass(vararg candidates: String): String {
-        val cl = ImapSmtpMailEngine::class.java.classLoader
-        return candidates.firstOrNull { name ->
-            runCatching { Class.forName(name, false, cl) }.isSuccess
-        } ?: candidates.first()
+    @Volatile private var mailcapReady = false
+
+    private fun ensureMailcapInitialized() {
+        if (mailcapReady) return
+        runCatching {
+            val mc = (CommandMap.getDefaultCommandMap() as? MailcapCommandMap) ?: MailcapCommandMap()
+            mc.addMailcap("text/html;; x-java-content-handler=org.eclipse.angus.mail.handlers.text_html")
+            mc.addMailcap("text/xml;; x-java-content-handler=org.eclipse.angus.mail.handlers.text_xml")
+            mc.addMailcap("text/plain;; x-java-content-handler=org.eclipse.angus.mail.handlers.text_plain")
+            mc.addMailcap("multipart/*;; x-java-content-handler=org.eclipse.angus.mail.handlers.multipart_mixed")
+            mc.addMailcap("message/rfc822;; x-java-content-handler=org.eclipse.angus.mail.handlers.message_rfc822")
+            CommandMap.setDefaultCommandMap(mc)
+            mailcapReady = true
+        }
     }
 
     private fun registerProviders(session: Session) {
-        val imapsCls = resolveMailClass("org.eclipse.angus.mail.imap.IMAPSSLStore", "com.sun.mail.imap.IMAPSSLStore")
-        val imapCls = resolveMailClass("org.eclipse.angus.mail.imap.IMAPStore", "com.sun.mail.imap.IMAPStore")
-        val smtpsCls = resolveMailClass("org.eclipse.angus.mail.smtp.SMTPSSLTransport", "com.sun.mail.smtp.SMTPSSLTransport")
-        val smtpCls = resolveMailClass("org.eclipse.angus.mail.smtp.SMTPTransport", "com.sun.mail.smtp.SMTPTransport")
+        ensureMailcapInitialized()
         listOf(
-            Provider(Provider.Type.STORE, "imaps", imapsCls, "Angus", "2.0.3"),
-            Provider(Provider.Type.STORE, "imap", imapCls, "Angus", "2.0.3"),
-            Provider(Provider.Type.TRANSPORT, "smtps", smtpsCls, "Angus", "2.0.3"),
-            Provider(Provider.Type.TRANSPORT, "smtp", smtpCls, "Angus", "2.0.3")
+            Provider(Provider.Type.STORE, "imaps", IMAPSSLStore::class.java.name, "Angus", "2.0.3"),
+            Provider(Provider.Type.STORE, "imap", IMAPStore::class.java.name, "Angus", "2.0.3"),
+            Provider(Provider.Type.TRANSPORT, "smtps", SMTPSSLTransport::class.java.name, "Angus", "2.0.3"),
+            Provider(Provider.Type.TRANSPORT, "smtp", SMTPTransport::class.java.name, "Angus", "2.0.3")
         ).forEach { p -> runCatching { session.addProvider(p) } }
     }
+
+    /** Direct instantiation bypasses ServiceLoader/META-INF completely -> NEVER throws NoSuchProviderException: imaps! */
+    private fun createDirectStore(session: Session, imapPort: Int): Store =
+        if (imapPort != 143) IMAPSSLStore(session, null) else IMAPStore(session, null)
+
+    private fun createDirectTransport(session: Session, startTls: Boolean): Transport =
+        if (startTls) SMTPTransport(session, null) else SMTPSSLTransport(session, null)
 
     private fun createImapSession(host: String, port: Int): Session {
         val useSsl = port != 143
@@ -184,9 +204,8 @@ object ImapSmtpMailEngine {
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             withMailClassLoader {
-                val proto = if (imapPort != 143) "imaps" else "imap"
                 val session = createImapSession(imapHost, imapPort)
-                val store = session.getStore(proto)
+                val store = createDirectStore(session, imapPort)
                 try {
                     store.connect(imapHost, imapPort, email.trim(), password)
                     val inbox = store.getFolder("INBOX")
@@ -208,9 +227,8 @@ object ImapSmtpMailEngine {
         runCatching {
             withMailClassLoader {
             val host = account.imapHost.ifBlank { presetForProvider(account.provider, account.email).imapHost }
-            val proto = if (account.imapPort != 143) "imaps" else "imap"
             val session = createImapSession(host, account.imapPort)
-            val store = session.getStore(proto)
+            val store = createDirectStore(session, account.imapPort)
             val synced = mutableListOf<MailItem>()
             try {
                 store.connect(host, account.imapPort, account.email, password)
@@ -285,8 +303,7 @@ object ImapSmtpMailEngine {
             }
             withMailClassLoader {
                 val startTls = account.useStartTlsSmtp || account.smtpPort == 587
-                val proto = if (startTls) "smtp" else "smtps"
-                val transport = session.getTransport(proto)
+                val transport = createDirectTransport(session, startTls)
                 try {
                     transport.connect(account.smtpHost, account.smtpPort, account.email, password)
                     transport.sendMessage(msg, msg.allRecipients)
@@ -307,9 +324,8 @@ object ImapSmtpMailEngine {
         if (!account.isLiveConnected || serverUid <= 0L) return@withContext
         runCatching {
             withMailClassLoader {
-            val proto = if (account.imapPort != 143) "imaps" else "imap"
             val session = createImapSession(account.imapHost, account.imapPort)
-            val store = session.getStore(proto)
+            val store = createDirectStore(session, account.imapPort)
             try {
                 store.connect(account.imapHost, account.imapPort, account.email, password)
                 val inbox = store.getFolder("INBOX")

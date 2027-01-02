@@ -64,6 +64,8 @@ import com.mail.my.data.model.AttachmentDraft
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.systemGray5
+import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
+import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.scaffold.GlasmioContentUnavailableConfiguration
 import io.github.neoruaa.glasmio.scaffold.GlasmioContentUnavailableView
@@ -163,7 +165,8 @@ private suspend fun queryDevicePhotos(context: Context): List<LocalPhotoItem> = 
 fun Ios27PhotoPickerSheet(
     visible: Boolean,
     onDismiss: () -> Unit,
-    onAttachPhotos: (List<AttachmentDraft>) -> Unit
+    onAttachPhotos: (List<AttachmentDraft>) -> Unit,
+    backdrop: Backdrop = LocalBlurBackdrop.current
 ) {
     val context = LocalContext.current
     val colors = GlasmioTheme.colors
@@ -199,6 +202,7 @@ fun Ios27PhotoPickerSheet(
     GlasmioBottomSheet(
         visible = visible,
         skipPartiallyExpanded = false,
+        backdrop = backdrop,
         sheetState = photoSheetState,
         onDismissRequest = onDismiss,
         title = activeAlbum ?: "Photos",
@@ -431,7 +435,8 @@ private fun PhotoThumbnailTile(
 fun Ios27DocumentPickerSheet(
     visible: Boolean,
     onDismiss: () -> Unit,
-    onAttachDocument: (AttachmentDraft) -> Unit
+    onAttachDocument: (AttachmentDraft) -> Unit,
+    backdrop: Backdrop = LocalBlurBackdrop.current
 ) {
     val context = LocalContext.current
     val colors = GlasmioTheme.colors
@@ -510,6 +515,7 @@ fun Ios27DocumentPickerSheet(
     GlasmioBottomSheet(
         visible = visible,
         skipPartiallyExpanded = false,
+        backdrop = backdrop,
         sheetState = docSheetState,
         onDismissRequest = onDismiss,
         title = sheetTitle,
@@ -777,7 +783,8 @@ private fun formatDuration(ms: Long): String {
 fun Ios27VideoPickerSheet(
     visible: Boolean,
     onDismiss: () -> Unit,
-    onAttachVideos: (List<AttachmentDraft>) -> Unit
+    onAttachVideos: (List<AttachmentDraft>) -> Unit,
+    backdrop: Backdrop = LocalBlurBackdrop.current
 ) {
     val context = LocalContext.current
     val colors = GlasmioTheme.colors
@@ -801,6 +808,7 @@ fun Ios27VideoPickerSheet(
     GlasmioBottomSheet(
         visible = visible,
         skipPartiallyExpanded = false,
+        backdrop = backdrop,
         sheetState = vidSheetState,
         onDismissRequest = onDismiss,
         title = "Videos",

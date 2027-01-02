@@ -155,6 +155,7 @@ import io.github.neoruaa.glasmio.glass.rememberDetachedSharedGlassBackdrop
 import io.github.neoruaa.glasmio.glass.rememberGlasmioMenuAnchorState
 import io.github.neoruaa.glasmio.glass.rememberSharedGlassBackdrop
 import io.github.neoruaa.glasmio.glass.render.LocalGlassAdaptiveLuminanceRange
+import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.configureGlassDynamicRange
 import io.github.neoruaa.glasmio.icons.GlasmioIconProvider
@@ -2021,27 +2022,33 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                         }
                     )
 
-                    // Hoisted Root-Level 3D Pickers & Discard Action Sheet (Fixes video_5.mp4 nested dialog reflection glitch — Flaw #12!)
+                    // Hoisted Root-Level 3D Pickers & Discard Sheet over Compose:
+                    // `emptyBackdrop()` prevents Inbox avatars from bleeding through sheets opened over Compose (`9392.jpg` fix!)
+                    val neutralOverComposeBackdrop = remember { emptyBackdrop() }
                     Ios27PhotoPickerSheet(
                         visible = showComposePhotoPicker,
+                        backdrop = neutralOverComposeBackdrop,
                         onDismiss = { showComposePhotoPicker = false },
                         onAttachPhotos = { picked -> composeAttachments.addAll(picked) }
                     )
 
                     Ios27VideoPickerSheet(
                         visible = showComposeVideoPicker,
+                        backdrop = neutralOverComposeBackdrop,
                         onDismiss = { showComposeVideoPicker = false },
                         onAttachVideos = { picked -> composeAttachments.addAll(picked) }
                     )
 
                     Ios27DocumentPickerSheet(
                         visible = showComposeDocPicker,
+                        backdrop = neutralOverComposeBackdrop,
                         onDismiss = { showComposeDocPicker = false },
                         onAttachDocument = { doc -> composeAttachments.add(doc) }
                     )
 
                     GlasmioBottomSheet(
                         visible = pendingDiscardSnapshot != null,
+                        backdrop = neutralOverComposeBackdrop,
                         fitContent = true,
                         onDismissRequest = { pendingDiscardSnapshot = null },
                         title = "Draft"

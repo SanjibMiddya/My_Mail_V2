@@ -622,12 +622,14 @@ fun NewMailboxSheet(
         }
     }
 
+    val mbxListState = rememberLazyListState()
     val fixedMailboxState = rememberGlasmioSheetState(skipPartiallyExpanded = true, dragEnabled = false)
     GlasmioBottomSheet(
         visible = visible,
         sheetState = fixedMailboxState,
         onDismissRequest = onDismiss,
         title = "New Mailbox",
+        topBarBlurProgress = rememberGlasmioHeaderScrollEdge(mbxListState, 8.dp),
         topBar = {
             GlasmioSheetTopToolbar(
                 title = "New Mailbox",
@@ -654,6 +656,7 @@ fun NewMailboxSheet(
         SheetScopedGlassHost(Modifier.fillMaxWidth().weight(1f)) { _ ->
             GlasmioSheetCardList(
                 modifier = Modifier.fillMaxSize(),
+                state = mbxListState,
                 contentPadding = PaddingValues(16.dp, sp.calculateTopPadding() + 8.dp, 16.dp, sp.calculateBottomPadding() + 24.dp)
             ) {
                 item {
@@ -826,6 +829,7 @@ fun AddAccountFlowSheet(
 ) {
     val colors = GlasmioTheme.colors
     val scope = rememberCoroutineScope()
+    val addListState = rememberLazyListState()
     var step by remember { mutableIntStateOf(0) } // 0 = Provider, 1 = Live IMAP/SMTP Credentials, 2 = Privacy Protection
     var selectedProvider by remember { mutableStateOf("Google") }
     var name by remember { mutableStateOf("") }
@@ -874,6 +878,7 @@ fun AddAccountFlowSheet(
         visible = visible,
         onDismissRequest = onDismiss,
         title = title,
+        topBarBlurProgress = rememberGlasmioHeaderScrollEdge(addListState, 8.dp),
         topBar = {
             GlasmioSheetTopToolbar(
                 title = title,
@@ -886,31 +891,33 @@ fun AddAccountFlowSheet(
                 },
                 actions = {
                     if (step == 1) {
-                        if (verifying) {
-                            GlasmioActivityIndicator(color = colors.accent, size = 20.dp)
-                        } else {
-                            GlasmioSheetButton(
-                                enabled = email.isNotBlank() && password.isNotBlank(),
-                                onClick = {
-                                    verifyError = null
-                                    verifying = true
-                                    val cleanEmail = email.trim()
-                                    val cleanPass = password.replace(" ", "").trim()
-                                    val host = imapHost.trim().ifBlank { ImapSmtpMailEngine.presetForProvider(selectedProvider, cleanEmail).imapHost }
-                                    val port = imapPortText.toIntOrNull() ?: 993
-                                    scope.launch {
-                                        val res = ImapSmtpMailEngine.verifyConnection(cleanEmail, cleanPass, host, port)
-                                        verifying = false
-                                        if (res.isSuccess) {
-                                            imapHost = host
-                                            step = 2
-                                        } else {
-                                            val rawMsg = res.exceptionOrNull()?.message ?: "Authentication failed"
-                                            verifyError = "Could not sign in: $rawMsg"
-                                        }
+                        GlasmioSheetButton(
+                            enabled = !verifying && email.isNotBlank() && password.isNotBlank(),
+                            onClick = {
+                                verifyError = null
+                                verifying = true
+                                val cleanEmail = email.trim()
+                                val isGmailAppPass = selectedProvider == "Google" && !cleanEmail.endsWith("@shriramfinance.me", true)
+                                val cleanPass = if (isGmailAppPass) password.replace(" ", "").trim() else password.trim()
+                                val host = imapHost.trim().ifBlank { ImapSmtpMailEngine.presetForProvider(selectedProvider, cleanEmail).imapHost }
+                                val port = imapPortText.toIntOrNull() ?: 993
+                                scope.launch {
+                                    val res = ImapSmtpMailEngine.verifyConnection(cleanEmail, cleanPass, host, port)
+                                    verifying = false
+                                    if (res.isSuccess) {
+                                        imapHost = host
+                                        step = 2
+                                    } else {
+                                        val ex = res.exceptionOrNull()
+                                        val detail = ex?.message?.takeIf { it.isNotBlank() } ?: ex?.javaClass?.simpleName ?: "Authentication failed"
+                                        verifyError = "Could not sign in: $detail"
                                     }
                                 }
-                            ) {
+                            }
+                        ) {
+                            if (verifying) {
+                                GlasmioActivityIndicator(color = colors.accent, size = 18.dp)
+                            } else {
                                 Text("Verify", color = colors.accent, fontWeight = FontWeight.SemiBold)
                             }
                         }
@@ -923,6 +930,7 @@ fun AddAccountFlowSheet(
         SheetScopedGlassHost(Modifier.fillMaxWidth().weight(1f)) { _ ->
             GlasmioSheetCardList(
                 modifier = Modifier.fillMaxSize(),
+                state = addListState,
                 contentPadding = PaddingValues(16.dp, sp.calculateTopPadding() + 8.dp, 16.dp, sp.calculateBottomPadding() + 28.dp)
             ) {
                 when (step) {
@@ -1001,13 +1009,20 @@ fun AddAccountFlowSheet(
                                             modifier = Modifier.fillMaxWidth()
                                         )
                                     }
-                                    Text(
-                                        text = if (showPassword) "Hide" else "Show",
-                                        style = IosTypography.footnote,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = colors.accent,
-                                        modifier = Modifier.clickable { showPassword = !showPassword }
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .clickable { showPassword = !showPassword },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        SfIcon(
+                                            systemName = if (showPassword) "eye.slash" else "eye",
+                                            contentDescription = if (showPassword) "Hide password" else "Show password",
+                                            size = 18.dp,
+                                            tint = if (showPassword) colors.accent else colors.secondaryContent
+                                        )
+                                    }
                                 }
                             }
                             GlasmioGroupedTableFooter(
@@ -1119,7 +1134,8 @@ fun AddAccountFlowSheet(
                             GlasmioButton(
                                 onClick = {
                                     val cleanEmail = email.trim()
-                                    val cleanPass = password.replace(" ", "").trim()
+                                    val isGmailAppPass = selectedProvider == "Google" && !cleanEmail.endsWith("@shriramfinance.me", true)
+                                    val cleanPass = if (isGmailAppPass) password.replace(" ", "").trim() else password.trim()
                                     val preset = ImapSmtpMailEngine.presetForProvider(selectedProvider, cleanEmail)
                                     val acc = MailAccount(
                                         id = "acc_live_${System.currentTimeMillis()}",
