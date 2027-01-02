@@ -1,6 +1,11 @@
 package com.mail.my.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
@@ -129,7 +134,14 @@ fun InboxScreen(
     val swipeState = rememberGlasmioSwipeActionsState()
     val titleMotion = rememberGlasmioTitleTransitionState(listState, mode = GlasmioTitleMode.Large)
 
-    LaunchedEffect(title) { listState.scrollToItem(0) }
+    val resolvedTopPad = headerPadding.calculateTopPadding() + 8.dp
+    // Fixes 9339.jpg vs 9340.jpg: when statusBars insets arrive after frame 1, snap LazyColumn back to (0, 0)
+    // so "Inbox" sits at the EXACT same clean position as "All Inboxes"!
+    LaunchedEffect(title, resolvedTopPad) {
+        if (listState.firstVisibleItemIndex == 0) {
+            listState.scrollToItem(0, 0)
+        }
+    }
 
     DisposableEffect(listState, titleMotion) {
         onBindPageScroll(listState)
@@ -167,9 +179,8 @@ fun InboxScreen(
     }
 
     val canvasBg = if (colors.isDark) Color(0xFF000000) else Color(0xFFFFFFFF)
-    // Guaranteed clearance below `<` glass pill on every screen & DPI (Fix #1!)
     val bodyPadding = PaddingValues(
-        top = headerPadding.calculateTopPadding() + 18.dp,
+        top = resolvedTopPad,
         bottom = bottomPadding + 32.dp
     )
 
@@ -454,7 +465,6 @@ private fun AiUnreadSummaryCard(
             .clip(cardShape)
             .background(surfaceColor)
             .border(0.75.dp, borderColor, cardShape)
-            .animateContentSize(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium))
     ) {
         Row(
             modifier = Modifier
@@ -480,7 +490,17 @@ private fun AiUnreadSummaryCard(
             SfIcon(if (expanded) "chevron.up" else "chevron.down", null, size = 12.dp, tint = colors.secondaryContent)
         }
 
-        AnimatedVisibility(visible = expanded) {
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn(tween(220)) + expandVertically(
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+                expandFrom = Alignment.Top
+            ),
+            exit = fadeOut(tween(140)) + shrinkVertically(
+                animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f),
+                shrinkTowards = Alignment.Top
+            )
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

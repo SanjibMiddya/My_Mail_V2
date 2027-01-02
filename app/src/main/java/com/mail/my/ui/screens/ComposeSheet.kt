@@ -94,7 +94,13 @@ import io.github.neoruaa.glasmio.core.systemGray5
 import io.github.neoruaa.glasmio.glass.GlassEmphasis
 import io.github.neoruaa.glasmio.glass.GlassSurface
 import io.github.neoruaa.glasmio.glass.GlassSurfaceStyle
+import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
 import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
+import io.github.neoruaa.glasmio.glass.glasmioMenuAnchor
+import io.github.neoruaa.glasmio.glass.rememberGlasmioMenuAnchorState
+import io.github.neoruaa.glasmio.ui.GlasmioCascadingMenu
+import io.github.neoruaa.glasmio.ui.GlasmioCascadingMenuItem
+import androidx.compose.foundation.layout.fillMaxSize
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.glass.trackBackdropPosition
@@ -197,6 +203,7 @@ fun ComposeSheet(
     var showAiWritingBar by remember { mutableStateOf(false) }
     var showFormatBar by remember { mutableStateOf(false) }
     var showAttachMenu by remember { mutableStateOf(false) }
+    val attachMenuAnchor = rememberGlasmioMenuAnchorState()
 
     var selectedFont by remember { mutableStateOf(ComposeFontChoice.DEFAULT) }
     var isBold by remember { mutableStateOf(false) }
@@ -379,6 +386,11 @@ fun ComposeSheet(
                     .layerBackdrop(composeBodyBackdrop)
                     .trackBackdropPosition(composeBodyBackdrop)
             ) {
+                // Provide composeBodyBackdrop INSIDE sheet body so `From` GlasmioPopUpButton samples Compose, NEVER Inbox!
+                CompositionLocalProvider(
+                    LocalGlassBackdrop provides composeBodyBackdrop,
+                    LocalBlurBackdrop provides composeBodyBackdrop
+                ) {
                 GlasmioSheetCardList(
                     modifier = Modifier.fillMaxWidth(),
                     state = listState,
@@ -767,10 +779,29 @@ fun ComposeSheet(
                         }
                     }
                 }
+                }
             }
 
-            // 5. Floating Liquid Glass Panels + Utility Pill (Bouncy Spring Animations + Right-Edge Fade Blur!)
-            CompositionLocalProvider(LocalGlassBackdrop provides composeBodyBackdrop) {
+            // Tap ANYWHERE outside AI Writing or Format (`Aa`) menu to dismiss immediately!
+            if (showAiWritingBar || showFormatBar) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            showAiWritingBar = false
+                            showFormatBar = false
+                        }
+                )
+            }
+
+            // 5. Floating Liquid Glass Panels + Utility Pill (Glasmio Native SDF Menus + Outside-Tap Dismiss + Uniform 21.dp Icons!)
+            CompositionLocalProvider(
+                LocalGlassBackdrop provides composeBodyBackdrop,
+                LocalBlurBackdrop provides composeBodyBackdrop
+            ) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -923,42 +954,9 @@ fun ComposeSheet(
                         }
                     }
 
-                    // C) Animated Paperclip Attachment Menu (Exact 5 items from screenshot: Photos, Take a photo, Video, Record video, Documents!)
-                    AnimatedVisibility(visible = showAttachMenu, enter = panelEnter, exit = panelExit) {
-                        GlassSurface(
-                            backdrop = composeBodyBackdrop,
-                            shape = ContinuousRoundedRectangle(22.dp),
-                            modifier = Modifier.width(236.dp)
-                        ) {
-                            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                                ComposeAttachmentAction.entries.forEachIndexed { idx, action ->
-                                    if (idx > 0) {
-                                        HorizontalDivider(Modifier.padding(start = 46.dp, end = 14.dp), thickness = 0.5.dp, color = colors.separator)
-                                    }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                showAttachMenu = false
-                                                onRequestAttachmentAction(action)
-                                            }
-                                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        SfIcon(action.sfSymbol, null, size = 18.dp, tint = colors.accent)
-                                        Text(
-                                            text = action.label,
-                                            style = IosTypography.body,
-                                            color = LocalContentColor.current
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
                     // D) Compact iOS 27 Floating Liquid Glass Utility Pill (`AI | Aa | Paperclip`) + Minimize Pill
+                    // Exact Apple HIG height (`GlasmioTheme.dimensions.iconButtonSize`) & uniform 21.dp icons!
+                    val pillH = GlasmioTheme.dimensions.iconButtonSize
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -968,12 +966,12 @@ fun ComposeSheet(
                             backdrop = composeBodyBackdrop,
                             shape = Capsule(),
                             nativeNavigationFlex = true,
-                            modifier = Modifier.height(48.dp)
+                            modifier = Modifier.height(pillH)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 ComposePillIcon("wand.and.stars", showAiWritingBar) {
                                     val next = !showAiWritingBar
@@ -985,10 +983,31 @@ fun ComposeSheet(
                                     showFormatBar = next
                                     if (next) { showAiWritingBar = false; showAttachMenu = false }
                                 }
-                                ComposePillIcon("paperclip", showAttachMenu) {
-                                    val next = !showAttachMenu
-                                    showAttachMenu = next
-                                    if (next) { showAiWritingBar = false; showFormatBar = false }
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .glasmioMenuAnchor(attachMenuAnchor, onOpenMenu = {
+                                            showAiWritingBar = false
+                                            showFormatBar = false
+                                            showAttachMenu = true
+                                        })
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null
+                                        ) {
+                                            showAiWritingBar = false
+                                            showFormatBar = false
+                                            showAttachMenu = true
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    SfIcon(
+                                        systemName = "paperclip",
+                                        contentDescription = "Attach",
+                                        size = 21.dp,
+                                        tint = if (showAttachMenu) colors.accent else LocalContentColor.current
+                                    )
                                 }
                             }
                         }
@@ -999,7 +1018,7 @@ fun ComposeSheet(
                                 shape = Capsule(),
                                 nativeNavigationFlex = true,
                                 onClick = { onMinimizeDraft(buildSnapshot()) },
-                                modifier = Modifier.height(48.dp)
+                                modifier = Modifier.height(pillH)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 16.dp),
@@ -1012,6 +1031,25 @@ fun ComposeSheet(
                             }
                         }
                     }
+                }
+
+                // Authentic Glasmio C++ SDF Morphing Menu for Paperclip (Reflects Compose, auto tap-outside dismiss!)
+                if (showAttachMenu) {
+                    GlasmioCascadingMenu(
+                        anchorBounds = attachMenuAnchor.bounds,
+                        menuAnchorState = attachMenuAnchor,
+                        title = "Attach",
+                        expandedDescription = "Attachment options",
+                        collapsedDescription = "Close",
+                        onDismiss = { showAttachMenu = false },
+                        items = ComposeAttachmentAction.entries.map { action ->
+                            GlasmioCascadingMenuItem(
+                                title = action.label,
+                                systemName = action.sfSymbol,
+                                onClick = { onRequestAttachmentAction(action) }
+                            )
+                        }
+                    )
                 }
             }
         }
@@ -1237,7 +1275,7 @@ private fun ComposePillIcon(
     val tint = if (active) colors.accent else LocalContentColor.current
     Box(
         modifier = Modifier
-            .size(38.dp)
+            .size(40.dp)
             .clip(CircleShape)
             .background(if (active) colors.accent.copy(alpha = 0.18f) else Color.Transparent)
             .clickable(
@@ -1247,7 +1285,7 @@ private fun ComposePillIcon(
             ),
         contentAlignment = Alignment.Center
     ) {
-        SfIcon(symbol, null, size = 18.dp, tint = tint)
+        SfIcon(symbol, null, size = 21.dp, tint = tint)
     }
 }
 

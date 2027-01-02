@@ -1,0 +1,321 @@
+package com.mail.my.data.storage
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import com.mail.my.data.model.LiveUpdateKind
+import com.mail.my.data.model.LiveUpdatePreferences
+import com.mail.my.data.model.MailAccount
+import com.mail.my.data.model.MailCategory
+import com.mail.my.data.model.MailItem
+import com.mail.my.data.model.ThemeMode
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * Phase 2 Persistent Local Store:
+ *  - Encrypts real mail account passwords via Android Keystore AES-256-GCM (`MyMailV2CredKey`).
+ *  - Persists connected accounts, synced real emails (offline cache), VIPs, theme/live-update settings,
+ *    and `welcome_completed` so minimizing & reopening from Recents NEVER restarts or loses state!
+ */
+object MailLocalStore {
+    private const val PREFS_NAME = "mymail_v2_prefs"
+    private const val KEY_ALIAS = "MyMailV2CredKey"
+    private const val KEY_WELCOME_DONE = "welcome_completed"
+    private const val KEY_THEME_MODE = "theme_mode"
+    private const val KEY_SHOW_SAMPLES = "show_sample_mails"
+    private const val KEY_ACCOUNTS_JSON = "accounts_json"
+    private const val KEY_VIPS_JSON = "vips_json"
+    private const val KEY_LIVE_PREFS_JSON = "live_prefs_json"
+    private const val KEY_PWD_PREFIX = "enc_pwd_"
+    private const val MESSAGES_FILE = "cached_messages_v2.json"
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun isWelcomeCompleted(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_WELCOME_DONE, false)
+
+    fun setWelcomeCompleted(context: Context, done: Boolean) {
+        prefs(context).edit().putBoolean(KEY_WELCOME_DONE, done).apply()
+    }
+
+    fun getThemeMode(context: Context): ThemeMode {
+        val raw = prefs(context).getString(KEY_THEME_MODE, ThemeMode.SYSTEM.name)
+        return runCatching { ThemeMode.valueOf(raw ?: ThemeMode.SYSTEM.name) }.getOrDefault(ThemeMode.SYSTEM)
+    }
+
+    fun setThemeMode(context: Context, mode: ThemeMode) {
+        prefs(context).edit().putString(KEY_THEME_MODE, mode.name).apply()
+    }
+
+    fun getShowSampleMails(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SHOW_SAMPLES, true)
+
+    fun setShowSampleMails(context: Context, show: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SHOW_SAMPLES, show).apply()
+    }
+
+    fun loadLivePrefs(context: Context): LiveUpdatePreferences {
+        val raw = prefs(context).getString(KEY_LIVE_PREFS_JSON, null) ?: return LiveUpdatePreferences()
+        return runCatching {
+            val o = JSONObject(raw)
+            LiveUpdatePreferences(
+                masterEnabled = o.optBoolean("master", true),
+                otpEnabled = o.optBoolean("otp", true),
+                deliveryEnabled = o.optBoolean("delivery", true),
+                ticketEnabled = o.optBoolean("ticket", true),
+                financeEnabled = o.optBoolean("finance", true),
+                autoTrashExpiredOtp = o.optBoolean("autoTrashOtp", true)
+            )
+        }.getOrDefault(LiveUpdatePreferences())
+    }
+
+    fun saveLivePrefs(context: Context, lp: LiveUpdatePreferences) {
+        val o = JSONObject().apply {
+            put("master", lp.masterEnabled)
+            put("otp", lp.otpEnabled)
+            put("delivery", lp.deliveryEnabled)
+            put("ticket", lp.ticketEnabled)
+            put("finance", lp.financeEnabled)
+            put("autoTrashOtp", lp.autoTrashExpiredOtp)
+        }
+        prefs(context).edit().putString(KEY_LIVE_PREFS_JSON, o.toString()).apply()
+    }
+
+    fun loadVips(context: Context): List<Pair<String, String>>? {
+        val raw = prefs(context).getString(KEY_VIPS_JSON, null) ?: return null
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                o.optString("n") to o.optString("e")
+            }
+        }.getOrNull()
+    }
+
+    fun saveVips(context: Context, vips: List<Pair<String, String>>) {
+        val arr = JSONArray()
+        vips.forEach { (n, e) -> arr.put(JSONObject().put("n", n).put("e", e)) }
+        prefs(context).edit().putString(KEY_VIPS_JSON, arr.toString()).apply()
+    }
+
+    fun loadAccounts(context: Context): List<MailAccount> {
+        val raw = prefs(context).getString(KEY_ACCOUNTS_JSON, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                val foldersArr = o.optJSONArray("folders")
+                val folders = if (foldersArr != null && foldersArr.length() > 0) {
+                    (0 until foldersArr.length()).map { foldersArr.getString(it) }
+                } else listOf("Inbox", "Drafts", "Sent", "Junk", "Archive", "Trash")
+                MailAccount(
+                    id = o.getString("id"),
+                    title = o.getString("title"),
+                    email = o.getString("email"),
+                    provider = o.getString("provider"),
+                    accent = Color(o.optInt("accent", 0xFF007AFF.toInt())),
+                    imapHost = o.optString("imapHost", ""),
+                    imapPort = o.optInt("imapPort", 993),
+                    smtpHost = o.optString("smtpHost", ""),
+                    smtpPort = o.optInt("smtpPort", 465),
+                    useStartTlsSmtp = o.optBoolean("startTls", false),
+                    isLiveConnected = o.optBoolean("live", false),
+                    folders = folders
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveAccounts(context: Context, accounts: List<MailAccount>) {
+        val arr = JSONArray()
+        accounts.forEach { a ->
+            val o = JSONObject().apply {
+                put("id", a.id)
+                put("title", a.title)
+                put("email", a.email)
+                put("provider", a.provider)
+                put("accent", a.accent.toArgb())
+                put("imapHost", a.imapHost)
+                put("imapPort", a.imapPort)
+                put("smtpHost", a.smtpHost)
+                put("smtpPort", a.smtpPort)
+                put("startTls", a.useStartTlsSmtp)
+                put("live", a.isLiveConnected)
+                put("folders", JSONArray(a.folders))
+            }
+            arr.put(o)
+        }
+        prefs(context).edit().putString(KEY_ACCOUNTS_JSON, arr.toString()).apply()
+    }
+
+    fun saveAccountPassword(context: Context, accountId: String, password: String) {
+        val encoded = encryptString(password)
+        prefs(context).edit().putString("$KEY_PWD_PREFIX$accountId", encoded).apply()
+    }
+
+    fun getAccountPassword(context: Context, accountId: String): String? {
+        val encoded = prefs(context).getString("$KEY_PWD_PREFIX$accountId", null) ?: return null
+        return decryptString(encoded)
+    }
+
+    fun removeAccountPassword(context: Context, accountId: String) {
+        prefs(context).edit().remove("$KEY_PWD_PREFIX$accountId").apply()
+    }
+
+    fun saveSyncedMessages(context: Context, messages: List<MailItem>) {
+        runCatching {
+            val realOnly = messages.filter { !it.isSample }.take(300)
+            val arr = JSONArray()
+            realOnly.forEach { m ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", m.id)
+                        put("acc", m.accountId)
+                        put("fld", m.folderName)
+                        put("sn", m.senderName)
+                        put("se", m.senderEmail)
+                        put("to", m.toEmails)
+                        put("sub", m.subject)
+                        put("snp", m.snippet)
+                        put("bdy", m.body.take(24_000))
+                        put("ts", m.timestampLabel)
+                        put("rx", m.receivedAtMillis)
+                        put("tdy", m.isToday)
+                        put("unr", m.isUnread)
+                        put("flg", m.isFlagged)
+                        put("vip", m.isVip)
+                        put("ml", m.isMailingList)
+                        put("blk", m.isBlocked)
+                        put("hat", m.hasAttachments)
+                        if (m.attachmentName != null) put("an", m.attachmentName)
+                        if (m.attachmentSizeLabel != null) put("asz", m.attachmentSizeLabel)
+                        put("cat", m.category.name)
+                        put("pri", m.isPriority)
+                        if (m.prioritySummary != null) put("ps", m.prioritySummary)
+                        if (m.otpCode != null) put("otp", m.otpCode)
+                        if (m.otpExpiresAtMillis != null) put("otpx", m.otpExpiresAtMillis)
+                        if (m.liveUpdateKind != null) put("luk", m.liveUpdateKind.name)
+                        if (m.liveUpdateBadgeText != null) put("lub", m.liveUpdateBadgeText)
+                        put("lup", m.liveUpdateProgressPct)
+                        if (m.contextualActionTitle != null) put("ct", m.contextualActionTitle)
+                        if (m.contextualActionSubtitle != null) put("cs", m.contextualActionSubtitle)
+                        if (m.reminderLabel != null) put("rem", m.reminderLabel)
+                        put("col", m.avatarColor.toArgb())
+                        put("uid", m.serverUid)
+                    }
+                )
+            }
+            File(context.applicationContext.filesDir, MESSAGES_FILE).writeText(arr.toString())
+        }
+    }
+
+    fun loadSyncedMessages(context: Context): List<MailItem> {
+        val f = File(context.applicationContext.filesDir, MESSAGES_FILE)
+        if (!f.exists()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(f.readText())
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                val cat = runCatching { MailCategory.valueOf(o.optString("cat", "PRIMARY")) }
+                    .getOrDefault(MailCategory.PRIMARY)
+                val luk = o.optString("luk", "").takeIf { it.isNotBlank() }?.let {
+                    runCatching { LiveUpdateKind.valueOf(it) }.getOrNull()
+                }
+                MailItem(
+                    id = o.getString("id"),
+                    accountId = o.getString("acc"),
+                    folderName = o.optString("fld", "Inbox"),
+                    senderName = o.optString("sn", "Unknown"),
+                    senderEmail = o.optString("se", ""),
+                    toEmails = o.optString("to", ""),
+                    subject = o.optString("sub", "(No Subject)"),
+                    snippet = o.optString("snp", ""),
+                    body = o.optString("bdy", ""),
+                    timestampLabel = o.optString("ts", ""),
+                    receivedAtMillis = o.optLong("rx", System.currentTimeMillis()),
+                    isToday = o.optBoolean("tdy", false),
+                    isUnread = o.optBoolean("unr", false),
+                    isFlagged = o.optBoolean("flg", false),
+                    isVip = o.optBoolean("vip", false),
+                    isMailingList = o.optBoolean("ml", false),
+                    isBlocked = o.optBoolean("blk", false),
+                    hasAttachments = o.optBoolean("hat", false),
+                    attachmentName = o.optString("an", "").takeIf { it.isNotBlank() },
+                    attachmentSizeLabel = o.optString("asz", "").takeIf { it.isNotBlank() },
+                    category = cat,
+                    isPriority = o.optBoolean("pri", false),
+                    prioritySummary = o.optString("ps", "").takeIf { it.isNotBlank() },
+                    otpCode = o.optString("otp", "").takeIf { it.isNotBlank() },
+                    otpExpiresAtMillis = if (o.has("otpx")) o.optLong("otpx") else null,
+                    liveUpdateKind = luk,
+                    liveUpdateBadgeText = o.optString("lub", "").takeIf { it.isNotBlank() },
+                    liveUpdateProgressPct = o.optInt("lup", 0),
+                    contextualActionTitle = o.optString("ct", "").takeIf { it.isNotBlank() },
+                    contextualActionSubtitle = o.optString("cs", "").takeIf { it.isNotBlank() },
+                    reminderLabel = o.optString("rem", "").takeIf { it.isNotBlank() },
+                    avatarColor = Color(o.optInt("col", 0xFF007AFF.toInt())),
+                    serverUid = o.optLong("uid", -1L),
+                    isSample = false
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun getOrCreateSecretKey(): SecretKey? = runCatching {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(KEY_ALIAS, null) as? SecretKey) ?: run {
+            val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+            kg.init(
+                KeyGenParameterSpec.Builder(
+                    KEY_ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+                )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build()
+            )
+            kg.generateKey()
+        }
+    }.getOrNull()
+
+    private fun encryptString(plain: String): String {
+        val key = getOrCreateSecretKey() ?: return "b64:" + Base64.encodeToString(plain.toByteArray(), Base64.NO_WRAP)
+        return runCatching {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            val iv = cipher.iv
+            val enc = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+            "gcm:" + Base64.encodeToString(iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(enc, Base64.NO_WRAP)
+        }.getOrElse {
+            "b64:" + Base64.encodeToString(plain.toByteArray(), Base64.NO_WRAP)
+        }
+    }
+
+    private fun decryptString(stored: String): String? = runCatching {
+        when {
+            stored.startsWith("gcm:") -> {
+                val parts = stored.split(":")
+                val iv = Base64.decode(parts[1], Base64.NO_WRAP)
+                val data = Base64.decode(parts[2], Base64.NO_WRAP)
+                val key = getOrCreateSecretKey() ?: return null
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+                String(cipher.doFinal(data), Charsets.UTF_8)
+            }
+            stored.startsWith("b64:") -> String(Base64.decode(stored.removePrefix("b64:"), Base64.NO_WRAP), Charsets.UTF_8)
+            else -> stored
+        }
+    }.getOrNull()
+}

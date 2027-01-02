@@ -18,6 +18,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.core.content.FileProvider
 import com.mail.my.data.contacts.DeviceContactsRepository
+import com.mail.my.data.storage.MailLocalStore
+import com.mail.my.data.sync.ImapSmtpMailEngine
+import io.github.neoruaa.glasmio.glass.glasmioMenuAnchor
+import jakarta.mail.Flags
 import com.mail.my.data.contacts.EmailSuggestion
 import com.mail.my.data.model.AttachmentDraft
 import com.mail.my.ui.components.Ios27DocumentPickerSheet
@@ -266,8 +270,8 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
     val scope = rememberCoroutineScope()
     val layoutDirection = LocalLayoutDirection.current
 
-    // Appearance & Glasmio 0.1.8 Liquid Glass state
-    var themeMode by remember { mutableStateOf(ThemeMode.SYSTEM) }
+    // Appearance & Glasmio 0.1.8 Liquid Glass state (persisted via MailLocalStore!)
+    var themeMode by remember { mutableStateOf(MailLocalStore.getThemeMode(context)) }
     val isDark = when (themeMode) {
         ThemeMode.SYSTEM -> systemDark
         ThemeMode.DARK -> true
@@ -279,7 +283,8 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
     var progressiveTopBarBlur by remember { mutableStateOf(true) }
     var reduceTransparency by remember { mutableStateOf(false) }
     var hdrEffects by remember { mutableStateOf(false) }
-    var livePrefs by remember { mutableStateOf(LiveUpdatePreferences()) }
+    var livePrefs by remember { mutableStateOf(MailLocalStore.loadLivePrefs(context)) }
+    var showSampleMails by remember { mutableStateOf(MailLocalStore.getShowSampleMails(context)) }
 
     SideEffect { onWindowConfig(isDark, hdrEffects && !reduceTransparency) }
 
@@ -321,8 +326,8 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
         }
     }
 
-    // Welcome overlay state
-    var showWelcome by remember { mutableStateOf(true) }
+    // Welcome overlay state — persisted so minimize & reopen from Recents NEVER restarts Welcome!
+    var showWelcome by remember { mutableStateOf(!MailLocalStore.isWelcomeCompleted(context)) }
     var revealingWelcome by remember { mutableStateOf(false) }
     var welcomeRevealOriginPx by remember { mutableStateOf<Offset?>(null) }
     val welcomeRevealAnim = remember { Animatable(0f) }
@@ -340,11 +345,26 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
         enabled = !showWelcome && currentRoute == ROUTE_INBOX
     )
 
-    // Mail data state
-    var accounts by remember { mutableStateOf(SampleMailData.initialAccounts) }
+    // Phase 2 Persistent Mail Data State (Real Live IMAP Accounts + Cached Messages + Optional Sample Preview)
+    var accounts by remember {
+        mutableStateOf(
+            MailLocalStore.loadAccounts(context).takeIf { it.isNotEmpty() } ?: SampleMailData.initialAccounts
+        )
+    }
     var smartMailboxes by remember { mutableStateOf(SampleMailData.initialSmartMailboxes) }
-    var vips by remember { mutableStateOf(SampleMailData.initialVips) }
-    var messages by remember { mutableStateOf(SampleMailData.createInitialMessages()) }
+    var vips by remember {
+        mutableStateOf(MailLocalStore.loadVips(context) ?: SampleMailData.initialVips)
+    }
+    var messages by remember {
+        mutableStateOf(
+            buildList {
+                addAll(MailLocalStore.loadSyncedMessages(context))
+                if (MailLocalStore.getShowSampleMails(context)) {
+                    addAll(SampleMailData.createInitialMessages())
+                }
+            }
+        )
+    }
 
     var mailboxesEditMode by remember { mutableStateOf(false) }
     var activeMailboxTitle by remember { mutableStateOf("Inbox") }
@@ -379,7 +399,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
 
     // Menus & Sheets state
     val inboxMenuAnchor = rememberGlasmioMenuAnchorState()
-    var readerReplyBtnBounds by remember { mutableStateOf<Rect?>(null) }
+    val readerReplyMenuAnchor = rememberGlasmioMenuAnchorState()
     var contactsReloadTick by remember { mutableIntStateOf(0) }
     var deviceEmailContacts by remember { mutableStateOf<List<EmailSuggestion>>(emptyList()) }
     var contactPhotoMap by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
@@ -703,16 +723,43 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
         }
     }
 
-    // Core Mail Mutations (with Refractive Liquid Glass Undo Toasts!)
+    // Persist real messages, accounts & VIPs automatically in background
+    LaunchedEffect(messages) { MailLocalStore.saveSyncedMessages(context, messages) }
+    LaunchedEffect(accounts) { MailLocalStore.saveAccounts(context, accounts) }
+    LaunchedEffect(vips) { MailLocalStore.saveVips(context, vips) }
+
+    // Core Mail Mutations (with Refractive Liquid Glass Undo Toasts + Real IMAP Flag Sync!)
     val toggleRead: (String) -> Unit = { id ->
-        messages = messages.map { if (it.id == id) it.copy(isUnread = !it.isUnread) else it }
+        val target = messages.firstOrNull { it.id == id }
+        val nextUnread = !(target?.isUnread ?: false)
+        messages = messages.map { if (it.id == id) it.copy(isUnread = nextUnread) else it }
+        if (target != null && !target.isSample && target.serverUid > 0L) {
+            val acc = accounts.firstOrNull { it.id == target.accountId && it.isLiveConnected }
+            val pwd = acc?.let { MailLocalStore.getAccountPassword(context, it.id) }
+            if (acc != null && !pwd.isNullOrBlank()) {
+                scope.launch {
+                    ImapSmtpMailEngine.syncFlagToServer(acc, pwd, target.serverUid, Flags.Flag.SEEN, !nextUnread)
+                }
+            }
+        }
     }
     val toggleFlag: (String) -> Unit = { id ->
-        messages = messages.map { if (it.id == id) it.copy(isFlagged = !it.isFlagged) else it }
+        val target = messages.firstOrNull { it.id == id }
+        val nextFlag = !(target?.isFlagged ?: false)
+        messages = messages.map { if (it.id == id) it.copy(isFlagged = nextFlag) else it }
         toastHost.show(
             title = "Flag Updated",
             icon = { SfIcon("flag.fill", null, tint = Color(0xFFFF9500)) }
         )
+        if (target != null && !target.isSample && target.serverUid > 0L) {
+            val acc = accounts.firstOrNull { it.id == target.accountId && it.isLiveConnected }
+            val pwd = acc?.let { MailLocalStore.getAccountPassword(context, it.id) }
+            if (acc != null && !pwd.isNullOrBlank()) {
+                scope.launch {
+                    ImapSmtpMailEngine.syncFlagToServer(acc, pwd, target.serverUid, Flags.Flag.FLAGGED, nextFlag)
+                }
+            }
+        }
     }
     val archiveMessage: (String) -> Unit = { id ->
         val old = messages.firstOrNull { it.id == id }
@@ -747,17 +794,89 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
             )
         }
     }
-    val triggerSync: () -> Unit = {
+    val syncLiveAccounts: (Boolean) -> Unit = { showToast ->
         if (!isRefreshing) {
             scope.launch {
                 isRefreshing = true
-                for (step in 1..5) {
-                    syncProgress = step / 5f
-                    delay(170L)
+                syncProgress = 0.12f
+                val liveAccs = accounts.filter { it.isLiveConnected }
+                if (liveAccs.isEmpty()) {
+                    for (step in 1..5) {
+                        syncProgress = step / 5f
+                        delay(150L)
+                    }
+                    isRefreshing = false
+                    syncProgress = 0f
+                    return@launch
                 }
+
+                val vipSet = vips.map { it.second.lowercase() }.toSet()
+                val fetchedAll = mutableListOf<MailItem>()
+                var syncedCount = 0
+                var lastErr: String? = null
+
+                liveAccs.forEachIndexed { idx, acc ->
+                    val pwd = MailLocalStore.getAccountPassword(context, acc.id)
+                    if (!pwd.isNullOrBlank()) {
+                        val res = ImapSmtpMailEngine.syncAccount(acc, pwd, vipSet, maxMessages = 35)
+                        res.onSuccess { list ->
+                            fetchedAll.addAll(list)
+                            syncedCount += 1
+                        }.onFailure { err ->
+                            lastErr = err.message
+                        }
+                    }
+                    syncProgress = ((idx + 1).toFloat() / liveAccs.size.coerceAtLeast(1)).coerceIn(0.2f, 0.95f)
+                }
+
+                if (fetchedAll.isNotEmpty()) {
+                    val fetchedIds = fetchedAll.map { it.id }.toSet()
+                    val preservedNonInboxOrSample = messages.filter { m ->
+                        (m.isSample && showSampleMails) ||
+                            (!m.isSample && m.folderName != "Inbox" && m.id !in fetchedIds)
+                    }
+                    messages = (fetchedAll + preservedNonInboxOrSample)
+                        .sortedByDescending { it.receivedAtMillis }
+
+                    // Automatically post Android 16 Live Update if a brand-new unread OTP arrived!
+                    val freshOtp = fetchedAll.firstOrNull {
+                        it.isUnread && !it.otpCode.isNullOrBlank() &&
+                            (System.currentTimeMillis() - it.receivedAtMillis) < 10 * 60_000L
+                    }
+                    if (freshOtp?.otpCode != null && livePrefs.masterEnabled && livePrefs.otpEnabled) {
+                        startOtpLiveUpdate(freshOtp.senderName, freshOtp.otpCode)
+                    }
+                }
+
+                syncProgress = 1f
+                delay(160L)
                 isRefreshing = false
                 syncProgress = 0f
+
+                if (showToast) {
+                    if (syncedCount > 0) {
+                        toastHost.show(
+                            title = "Inbox Synced",
+                            body = "${fetchedAll.size} live messages updated",
+                            icon = { SfIcon("checkmark.circle.fill", null, tint = Color(0xFF34C759)) }
+                        )
+                    } else if (!lastErr.isNullOrBlank()) {
+                        toastHost.show(
+                            title = "Sync Error",
+                            body = lastErr,
+                            icon = { SfIcon("nosign", null, tint = Color(0xFFFF3B30)) }
+                        )
+                    }
+                }
             }
+        }
+    }
+    val triggerSync: () -> Unit = { syncLiveAccounts(true) }
+
+    // Auto-sync live connected accounts once on app open!
+    LaunchedEffect(Unit) {
+        if (accounts.any { it.isLiveConnected }) {
+            syncLiveAccounts(false)
         }
     }
     val openReader: (MailItem) -> Unit = { msg ->
@@ -790,6 +909,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                 revealingWelcome = true
                 welcomeRevealAnim.snapTo(0f)
                 welcomeRevealAnim.animateTo(1f, tween(durationMillis = 1280, easing = LinearEasing))
+                MailLocalStore.setWelcomeCompleted(context, true)
                 showWelcome = false
                 revealingWelcome = false
                 welcomeRevealAnim.snapTo(0f)
@@ -1330,8 +1450,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                             }
                                                         }
 
-                                                        // Authentic Compact iOS 27 Reader Utility Pill (Fix #3 & #4!):
-                                                        // Compact 3-icon capsule (`Trash | Archive | Reply`), exact same height as Compose, ZERO extra `•••`, ZERO square anchor glitch!
+                                                        // Truly Compact iOS 27 Reader Utility Pill (~136dp tight fit, uniform 21.dp icons, native Glasmio SDF morph anchor!)
                                                         currentRoute == ROUTE_READER -> {
                                                             val msg = messages.firstOrNull { it.id == activeReaderMessageId }
                                                             if (msg != null) {
@@ -1345,13 +1464,13 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                                         backdrop = bottomBackdrop,
                                                                         shape = Capsule(),
                                                                         nativeNavigationFlex = true,
-                                                                        modifier = Modifier.width(168.dp).height(pillHeight)
+                                                                        modifier = Modifier.height(pillHeight)
                                                                     ) {
                                                                         val adaptiveInk = LocalContentColor.current
                                                                         Row(
-                                                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                                                                            modifier = Modifier.padding(horizontal = 6.dp),
                                                                             verticalAlignment = Alignment.CenterVertically,
-                                                                            horizontalArrangement = Arrangement.SpaceEvenly
+                                                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                                                                         ) {
                                                                             Box(
                                                                                 modifier = Modifier
@@ -1362,7 +1481,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                                                         indication = null
                                                                                     ) { confirmTrashId = msg.id },
                                                                                 contentAlignment = Alignment.Center
-                                                                            ) { SfIcon("trash", "Trash", size = 19.dp, tint = colors.destructive) }
+                                                                            ) { SfIcon("trash", "Trash", size = 21.dp, tint = colors.destructive) }
 
                                                                             Box(
                                                                                 modifier = Modifier
@@ -1373,19 +1492,19 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                                                         indication = null
                                                                                     ) { archiveMessage(msg.id) },
                                                                                 contentAlignment = Alignment.Center
-                                                                            ) { SfIcon("archivebox", "Archive", size = 19.dp, tint = adaptiveInk) }
+                                                                            ) { SfIcon("archivebox", "Archive", size = 21.dp, tint = adaptiveInk) }
 
                                                                             Box(
                                                                                 modifier = Modifier
                                                                                     .size(40.dp)
                                                                                     .clip(CircleShape)
-                                                                                    .onGloballyPositioned { readerReplyBtnBounds = it.boundsInWindow() }
+                                                                                    .glasmioMenuAnchor(readerReplyMenuAnchor, onOpenMenu = { readerReplyMenuOpen = true })
                                                                                     .clickable(
                                                                                         interactionSource = remember { MutableInteractionSource() },
                                                                                         indication = null
                                                                                     ) { readerReplyMenuOpen = true },
                                                                                 contentAlignment = Alignment.Center
-                                                                            ) { SfIcon("arrowshape.turn.up.left", "Reply", size = 19.dp, tint = colors.accent) }
+                                                                            ) { SfIcon("arrowshape.turn.up.left", "Reply", size = 21.dp, tint = colors.accent) }
                                                                         }
                                                                     }
 
@@ -1587,7 +1706,10 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                     entryKey == ROUTE_SETTINGS -> {
                                                         SettingsScreen(
                                                             themeMode = themeMode,
-                                                            onThemeModeChange = { themeMode = it },
+                                                            onThemeModeChange = {
+                                                                themeMode = it
+                                                                MailLocalStore.setThemeMode(context, it)
+                                                            },
                                                             dynamicTypeSize = dynamicTypeSize,
                                                             onDynamicTypeSizeChange = { dynamicTypeSize = it },
                                                             adaptiveGlass = adaptiveGlass,
@@ -1600,8 +1722,31 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                             onReduceTransparencyChange = { reduceTransparency = it },
                                                             hdrEffects = hdrEffects,
                                                             onHdrEffectsChange = { hdrEffects = it },
+                                                            accounts = accounts,
+                                                            showSampleMails = showSampleMails,
+                                                            onShowSampleMailsChange = { enabled ->
+                                                                showSampleMails = enabled
+                                                                MailLocalStore.setShowSampleMails(context, enabled)
+                                                                messages = if (enabled) {
+                                                                    val existingIds = messages.map { it.id }.toSet()
+                                                                    messages + SampleMailData.createInitialMessages().filter { it.id !in existingIds }
+                                                                } else {
+                                                                    messages.filterNot { it.isSample }
+                                                                }
+                                                            },
+                                                            onSyncAllAccounts = { syncLiveAccounts(true) },
+                                                            onRemoveAccount = { accId ->
+                                                                MailLocalStore.removeAccountPassword(context, accId)
+                                                                val remaining = accounts.filterNot { it.id == accId }
+                                                                accounts = remaining.ifEmpty { SampleMailData.initialAccounts }
+                                                                messages = messages.filterNot { it.accountId == accId }
+                                                                toastHost.show("Account Removed", icon = { SfIcon("trash.fill", null, tint = colors.destructive) })
+                                                            },
                                                             livePrefs = livePrefs,
-                                                            onLivePrefsChange = { livePrefs = it },
+                                                            onLivePrefsChange = {
+                                                                livePrefs = it
+                                                                MailLocalStore.saveLivePrefs(context, it)
+                                                            },
                                                             onTestLiveUpdate = { kind ->
                                                                 val match = messages.firstOrNull { it.liveUpdateKind == kind }
                                                                 if (match != null) {
@@ -1732,8 +1877,8 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                     val activeReaderMsg = messages.firstOrNull { it.id == activeReaderMessageId }
                     if (readerReplyMenuOpen && activeReaderMsg != null) {
                         GlasmioCascadingMenu(
-                            anchorBounds = readerReplyBtnBounds,
-                            morphFromAnchor = false,
+                            anchorBounds = readerReplyMenuAnchor.bounds,
+                            menuAnchorState = readerReplyMenuAnchor,
                             title = "Reply",
                             expandedDescription = "Reply options",
                             collapsedDescription = "Close",
@@ -1829,6 +1974,36 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                     pendingSendDraft = null
                                     pendingSentMailId = null
                                     MailLiveUpdateManager.cancel(context, MailLiveUpdateManager.NOTIF_ID_UNDO_SEND)
+
+                                    // Real Phase 2 SMTP dispatch when sending from a live connected account!
+                                    val liveAcc = accounts.firstOrNull { it.id == fromId && it.isLiveConnected }
+                                    val pwd = liveAcc?.let { MailLocalStore.getAccountPassword(context, it.id) }
+                                    if (liveAcc != null && !pwd.isNullOrBlank() && to.isNotBlank()) {
+                                        val sendRes = ImapSmtpMailEngine.sendEmail(
+                                            context = context,
+                                            account = liveAcc,
+                                            password = pwd,
+                                            to = to,
+                                            cc = cc,
+                                            bcc = bcc,
+                                            subject = subj,
+                                            body = body,
+                                            attachments = atts
+                                        )
+                                        if (sendRes.isSuccess) {
+                                            toastHost.show(
+                                                title = "Message Sent",
+                                                body = "Delivered via ${liveAcc.smtpHost}",
+                                                icon = { SfIcon("checkmark.circle.fill", null, tint = Color(0xFF34C759)) }
+                                            )
+                                        } else {
+                                            toastHost.show(
+                                                title = "Send Failed",
+                                                body = sendRes.exceptionOrNull()?.message ?: "SMTP error",
+                                                icon = { SfIcon("nosign", null, tint = Color(0xFFFF3B30)) }
+                                            )
+                                        }
+                                    }
                                 }
                                 toastHost.show(
                                     title = "Sending Message",
@@ -2048,13 +2223,20 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
 
                     AddAccountFlowSheet(
                         visible = showAddAccount,
-                        onAccountAdded = { newAcc, protectPrivacy ->
-                            accounts = accounts + newAcc
+                        onAccountAdded = { newAcc, password, protectPrivacy ->
+                            MailLocalStore.saveAccountPassword(context, newAcc.id, password)
+                            val existingLive = accounts.filter { it.isLiveConnected && !it.email.equals(newAcc.email, ignoreCase = true) }
+                            accounts = existingLive + newAcc
+                            // Switch off demo samples automatically once a real account connects (can re-enable in Settings!)
+                            showSampleMails = false
+                            MailLocalStore.setShowSampleMails(context, false)
+                            messages = messages.filterNot { it.isSample }
                             toastHost.show(
-                                title = "Account Added",
-                                body = "${newAcc.email} · Privacy ${if (protectPrivacy) "On" else "Standard"}",
+                                title = "Connected ${newAcc.email}",
+                                body = "Syncing Inbox · Privacy ${if (protectPrivacy) "On" else "Standard"}",
                                 icon = { SfIcon("checkmark.circle.fill", null, tint = Color(0xFF34C759)) }
                             )
+                            syncLiveAccounts(true)
                         },
                         onDismiss = { showAddAccount = false }
                     )

@@ -132,6 +132,12 @@ data class MailAccount(
     val email: String,
     val provider: String,
     val accent: Color,
+    val imapHost: String = "",
+    val imapPort: Int = 993,
+    val smtpHost: String = "",
+    val smtpPort: Int = 465,
+    val useStartTlsSmtp: Boolean = false,
+    val isLiveConnected: Boolean = false,
     val folders: List<String> = listOf("Inbox", "Drafts", "Sent", "Junk", "Archive", "Trash")
 )
 
@@ -189,7 +195,9 @@ data class MailItem(
     val contextualActionTitle: String? = null,
     val contextualActionSubtitle: String? = null,
     val reminderLabel: String? = null,
-    val avatarColor: Color = Color(0xFF007AFF)
+    val avatarColor: Color = Color(0xFF007AFF),
+    val serverUid: Long = -1L,
+    val isSample: Boolean = false
 ) {
     val initials: String
         get() = senderName
@@ -265,6 +273,7 @@ object SampleMailData {
             liveUpdateBadgeText = "G7@k9P",
             contextualActionTitle = "Security Key · G7@k9P",
             contextualActionSubtitle = "Auto-trashes after 5m expiry",
+            isSample = true,
             avatarColor = Color(0xFF5856D6)
         ),
         MailItem(
@@ -288,6 +297,7 @@ object SampleMailData {
             liveUpdateBadgeText = "849206",
             contextualActionTitle = "Verification Code · 849206",
             contextualActionSubtitle = "Tap Copy or Pin to Android 16 Live Update",
+            isSample = true,
             avatarColor = Color(0xFFAF52DE)
         ),
         MailItem(
@@ -310,6 +320,7 @@ object SampleMailData {
             category = MailCategory.PRIMARY,
             isPriority = true,
             prioritySummary = "Delivery Order & eNACH sign-off requested before 4:00 PM.",
+            isSample = true,
             avatarColor = Color(0xFF007AFF)
         ),
         MailItem(
@@ -330,6 +341,7 @@ object SampleMailData {
             liveUpdateProgressPct = 78,
             contextualActionTitle = "Out for Delivery · Byomkesh Omnibus",
             contextualActionSubtitle = "Arriving Today by 6:00 PM · Howrah",
+            isSample = true,
             avatarColor = Color(0xFFFF9500)
         ),
         MailItem(
@@ -350,6 +362,7 @@ object SampleMailData {
             liveUpdateProgressPct = 100,
             contextualActionTitle = "₹1,250.00 Debited · SBI A/c XX4821",
             contextualActionSubtitle = "Swiggy UPI · Ref 70192831",
+            isSample = true,
             avatarColor = Color(0xFFFF3B30)
         ),
         MailItem(
@@ -370,6 +383,7 @@ object SampleMailData {
             liveUpdateProgressPct = 100,
             contextualActionTitle = "₹899.00 Refund Credited",
             contextualActionSubtitle = "Axis Neo Visa Card · Completed",
+            isSample = true,
             avatarColor = Color(0xFF30B0C7)
         ),
         MailItem(
@@ -393,6 +407,7 @@ object SampleMailData {
             liveUpdateProgressPct = 45,
             contextualActionTitle = "Flight CCU → SXR · PNR K9X4LM",
             contextualActionSubtitle = "May 2027 · Confirmed Booking",
+            isSample = true,
             avatarColor = Color(0xFF5856D6)
         ),
         MailItem(
@@ -408,6 +423,7 @@ object SampleMailData {
             isUnread = false,
             isMailingList = true,
             category = MailCategory.UPDATES,
+            isSample = true,
             avatarColor = Color(0xFF34C759)
         ),
         MailItem(
@@ -428,6 +444,7 @@ object SampleMailData {
             liveUpdateProgressPct = 35,
             contextualActionTitle = "12331 Himgiri Express · HWH → JAT",
             contextualActionSubtitle = "PNR 6521849012 · Confirmed",
+            isSample = true,
             avatarColor = Color(0xFF30B0C7)
         ),
         MailItem(
@@ -445,6 +462,7 @@ object SampleMailData {
             isVip = true,
             reminderLabel = "Tonight · 8:00 PM",
             category = MailCategory.PRIMARY,
+            isSample = true,
             avatarColor = Color(0xFFFF2D55)
         ),
         MailItem(
@@ -460,6 +478,7 @@ object SampleMailData {
             isUnread = false,
             isMailingList = true,
             category = MailCategory.PROMOTIONS,
+            isSample = true,
             avatarColor = Color(0xFFFF2D55)
         )
     )

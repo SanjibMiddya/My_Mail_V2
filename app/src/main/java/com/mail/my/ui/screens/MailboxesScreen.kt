@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
@@ -88,9 +89,13 @@ fun MailboxesScreen(
         else -> 0
     }
 
+    val resolvedTopPad = headerPadding.calculateTopPadding() + 8.dp
+    LaunchedEffect(resolvedTopPad) {
+        if (listState.firstVisibleItemIndex == 0) listState.scrollToItem(0, 0)
+    }
     val bodyPadding = PaddingValues(
         start = IosPageHorizontalPadding,
-        top = headerPadding.calculateTopPadding() + 8.dp,
+        top = resolvedTopPad,
         end = IosPageHorizontalPadding,
         bottom = bottomPadding + 28.dp
     )

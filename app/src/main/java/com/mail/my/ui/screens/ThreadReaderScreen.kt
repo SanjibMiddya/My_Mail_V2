@@ -5,7 +5,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -302,7 +305,6 @@ private fun ThreadReaderBody(
                         .clip(shape)
                         .background(bg)
                         .border(0.75.dp, borderCol, shape)
-                        .animateContentSize(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium))
                 ) {
                     Row(
                         modifier = Modifier
@@ -326,7 +328,17 @@ private fun ThreadReaderBody(
                         }
                         SfIcon(if (aiSummaryOpen) "chevron.up" else "chevron.down", null, size = 12.dp, tint = colors.secondaryContent)
                     }
-                    AnimatedVisibility(visible = aiSummaryOpen) {
+                    AnimatedVisibility(
+                        visible = aiSummaryOpen,
+                        enter = fadeIn(tween(220)) + expandVertically(
+                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+                            expandFrom = Alignment.Top
+                        ),
+                        exit = fadeOut(tween(140)) + shrinkVertically(
+                            animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f),
+                            shrinkTowards = Alignment.Top
+                        )
+                    ) {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(5.dp)

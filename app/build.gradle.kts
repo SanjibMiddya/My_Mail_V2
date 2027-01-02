@@ -18,8 +18,8 @@ android {
         applicationId = "com.mail.my"
         minSdk = 31
         targetSdk = 37
-        versionCode = 325
-        versionName = "2.6.0-ui-lock"
+        versionCode = 330
+        versionName = "3.0.0-phase2"
     }
 
     signingConfigs {
@@ -71,6 +71,7 @@ android {
 
     packaging {
         resources {
+            excludes += listOf("META-INF/NOTICE.md", "META-INF/LICENSE.md", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/DEPENDENCIES")
             excludes += setOf(
                 "META-INF/DEPENDENCIES",
                 "META-INF/INDEX.LIST",
@@ -88,6 +89,8 @@ android {
 }
 
 dependencies {
+    implementation("jakarta.mail:jakarta.mail-api:2.1.3")
+    implementation("org.eclipse.angus:angus-mail:2.0.3")
     implementation("io.github.neoruaa.glasmio:glasmio-scaffold:0.1.8")
     implementation("io.github.neoruaa.glasmio:glasmio-preference:0.1.8")
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))

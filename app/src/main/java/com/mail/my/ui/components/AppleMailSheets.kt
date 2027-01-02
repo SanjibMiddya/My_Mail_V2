@@ -34,7 +34,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.kyant.capsule.ContinuousRoundedRectangle
+import androidx.compose.runtime.rememberCoroutineScope
 import com.mail.my.data.model.MailAccount
+import com.mail.my.data.sync.ImapSmtpMailEngine
+import io.github.neoruaa.glasmio.ui.GlasmioActivityIndicator
+import kotlinx.coroutines.launch
 import com.mail.my.data.model.MailCategory
 import com.mail.my.data.model.MailFilterConfig
 import com.mail.my.data.model.MailItem
@@ -813,15 +817,23 @@ private fun QuickSheetTile(
 @Composable
 fun AddAccountFlowSheet(
     visible: Boolean,
-    onAccountAdded: (MailAccount, protectPrivacy: Boolean) -> Unit,
+    onAccountAdded: (account: MailAccount, password: String, protectPrivacy: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val colors = GlasmioTheme.colors
-    var step by remember { mutableIntStateOf(0) } // 0 = Provider, 1 = Credentials, 2 = Privacy Protection
+    val scope = rememberCoroutineScope()
+    var step by remember { mutableIntStateOf(0) } // 0 = Provider, 1 = Live IMAP/SMTP Credentials, 2 = Privacy Protection
     var selectedProvider by remember { mutableStateOf("Google") }
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var imapHost by remember { mutableStateOf("imap.gmail.com") }
+    var imapPortText by remember { mutableStateOf("993") }
+    var smtpHost by remember { mutableStateOf("smtp.gmail.com") }
+    var smtpPortText by remember { mutableStateOf("465") }
+    var useStartTls by remember { mutableStateOf(false) }
+    var verifying by remember { mutableStateOf(false) }
+    var verifyError by remember { mutableStateOf<String?>(null) }
     var protectActivity by remember { mutableStateOf(true) }
 
     LaunchedEffect(visible) {
@@ -830,8 +842,21 @@ fun AddAccountFlowSheet(
             name = ""
             email = ""
             password = ""
+            verifying = false
+            verifyError = null
             protectActivity = true
         }
+    }
+
+    val isCustomProvider = selectedProvider.contains("Other", ignoreCase = true)
+
+    fun applyPreset(provider: String, addr: String = email) {
+        val p = ImapSmtpMailEngine.presetForProvider(provider, addr)
+        imapHost = p.imapHost
+        imapPortText = p.imapPort.toString()
+        smtpHost = p.smtpHost
+        smtpPortText = p.smtpPort.toString()
+        useStartTls = p.useStartTlsSmtp
     }
 
     val title = when (step) {
@@ -848,19 +873,41 @@ fun AddAccountFlowSheet(
             GlasmioSheetTopToolbar(
                 title = title,
                 navigation = {
-                    if (step > 0) {
-                        GlasmioSheetToolbarButton(onClick = { step -= 1 }) { SfIcon("chevron.left", "Back") }
-                    } else {
+                    if (step > 0 && !verifying) {
+                        GlasmioSheetToolbarButton(onClick = { step -= 1; verifyError = null }) { SfIcon("chevron.left", "Back") }
+                    } else if (!verifying) {
                         GlasmioSheetToolbarButton(onClick = onDismiss) { SfIcon("xmark", "Cancel") }
                     }
                 },
                 actions = {
                     if (step == 1) {
-                        GlasmioSheetButton(
-                            enabled = email.isNotBlank(),
-                            onClick = { step = 2 }
-                        ) {
-                            Text("Next", color = colors.accent, fontWeight = FontWeight.SemiBold)
+                        if (verifying) {
+                            GlasmioActivityIndicator(color = colors.accent, size = 20.dp)
+                        } else {
+                            GlasmioSheetButton(
+                                enabled = email.isNotBlank() && password.isNotBlank(),
+                                onClick = {
+                                    verifyError = null
+                                    verifying = true
+                                    val cleanEmail = email.trim()
+                                    val cleanPass = password.replace(" ", "").trim()
+                                    val host = imapHost.trim().ifBlank { ImapSmtpMailEngine.presetForProvider(selectedProvider, cleanEmail).imapHost }
+                                    val port = imapPortText.toIntOrNull() ?: 993
+                                    scope.launch {
+                                        val res = ImapSmtpMailEngine.verifyConnection(cleanEmail, cleanPass, host, port)
+                                        verifying = false
+                                        if (res.isSuccess) {
+                                            imapHost = host
+                                            step = 2
+                                        } else {
+                                            val rawMsg = res.exceptionOrNull()?.message ?: "Authentication failed"
+                                            verifyError = "Could not sign in: $rawMsg"
+                                        }
+                                    }
+                                }
+                            ) {
+                                Text("Verify", color = colors.accent, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }
@@ -876,14 +923,13 @@ fun AddAccountFlowSheet(
                 when (step) {
                     0 -> {
                         item {
-                            GlasmioPreferenceGroupTitle("Choose your provider")
+                            GlasmioPreferenceGroupTitle("Connect Real Mail Account")
                             GlasmioGroupedList {
                                 listOf(
                                     "Google" to "envelope.fill",
                                     "Outlook.com" to "envelope.open",
                                     "Yahoo" to "envelope",
                                     "iCloud" to "tray.full",
-                                    "Microsoft Exchange" to "tray.2",
                                     "Other Mail Account (IMAP / SMTP)" to "gearshape"
                                 ).forEachIndexed { idx, (provider, sym) ->
                                     GlasmioListRow(
@@ -892,6 +938,8 @@ fun AddAccountFlowSheet(
                                         showTopSeparator = idx > 0,
                                         onClick = {
                                             selectedProvider = provider
+                                            applyPreset(provider)
+                                            verifyError = null
                                             step = 1
                                         }
                                     )
@@ -902,28 +950,90 @@ fun AddAccountFlowSheet(
 
                     1 -> {
                         item {
-                            GlasmioPreferenceGroupTitle("Account Details")
+                            GlasmioPreferenceGroupTitle("Live IMAP / SMTP Sign-In")
                             GlasmioGroupedList {
                                 GlasmioTextField(
                                     value = name,
                                     onValueChange = { name = it },
-                                    placeholder = "Name (e.g. Sanjib Middya)",
+                                    placeholder = "Display Name (e.g. Sanjib Middya)",
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
                                 )
                                 GlasmioTextField(
                                     value = email,
-                                    onValueChange = { email = it },
-                                    placeholder = "Email (user@example.com)",
+                                    onValueChange = {
+                                        email = it
+                                        if (isCustomProvider && it.contains("@")) applyPreset(selectedProvider, it)
+                                    },
+                                    placeholder = "Email (you@gmail.com)",
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
                                 )
                                 GlasmioTextField(
                                     value = password,
                                     onValueChange = { password = it },
-                                    placeholder = "App Password / OAuth (Phase 2)",
+                                    placeholder = if (selectedProvider == "Google") "16-char Google App Password" else "App Password / Mail Password",
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
                                 )
                             }
-                            GlasmioGroupedTableFooter("Live IMAP/SMTP & Google OAuth sync will connect to this account in Phase 2.")
+                            GlasmioGroupedTableFooter(
+                                if (selectedProvider == "Google") {
+                                    "Gmail requires a 16-character App Password (Google Account → Security → 2-Step Verification → App passwords). Stored locally with Android Keystore AES-256 encryption."
+                                } else {
+                                    "Verified live over TLS ($imapHost:$imapPortText). Credentials are encrypted on-device with Android Keystore."
+                                }
+                            )
+                        }
+
+                        if (isCustomProvider) {
+                            item {
+                                GlasmioPreferenceGroupTitle("Server Settings")
+                                GlasmioGroupedList {
+                                    GlasmioTextField(
+                                        value = imapHost,
+                                        onValueChange = { imapHost = it },
+                                        placeholder = "IMAP Host (imap.example.com)",
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
+                                    )
+                                    GlasmioTextField(
+                                        value = imapPortText,
+                                        onValueChange = { imapPortText = it },
+                                        placeholder = "IMAP Port (993)",
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
+                                    )
+                                    GlasmioTextField(
+                                        value = smtpHost,
+                                        onValueChange = { smtpHost = it },
+                                        placeholder = "SMTP Host (smtp.example.com)",
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
+                                    )
+                                    GlasmioTextField(
+                                        value = smtpPortText,
+                                        onValueChange = { smtpPortText = it },
+                                        placeholder = "SMTP Port (465 or 587)",
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!verifyError.isNullOrBlank()) {
+                            item {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(ContinuousRoundedRectangle(14.dp))
+                                        .background(colors.destructive.copy(alpha = 0.14f))
+                                        .padding(14.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    SfIcon("nosign", null, size = 18.dp, tint = colors.destructive)
+                                    Text(
+                                        text = verifyError.orEmpty(),
+                                        style = IosTypography.footnote,
+                                        color = colors.content
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -942,7 +1052,7 @@ fun AddAccountFlowSheet(
                                     color = colors.content
                                 )
                                 Text(
-                                    text = "Hides your IP address and blocks hidden tracking pixels when loading remote email images.",
+                                    text = "Verified live with $imapHost! Choose how remote content should be handled.",
                                     style = IosTypography.subheadline,
                                     color = colors.secondaryContent,
                                     textAlign = TextAlign.Center
@@ -953,7 +1063,7 @@ fun AddAccountFlowSheet(
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 PrivacyOptionCard(
                                     title = "Protect Mail activity",
-                                    subtitle = "Hide IP address and privately proxy remote content.",
+                                    subtitle = "Block hidden tracking pixels and remote IP leaks.",
                                     selected = protectActivity,
                                     onClick = { protectActivity = true }
                                 )
@@ -969,20 +1079,29 @@ fun AddAccountFlowSheet(
                             Spacer(Modifier.height(6.dp))
                             GlasmioButton(
                                 onClick = {
+                                    val cleanEmail = email.trim()
+                                    val cleanPass = password.replace(" ", "").trim()
+                                    val preset = ImapSmtpMailEngine.presetForProvider(selectedProvider, cleanEmail)
                                     val acc = MailAccount(
-                                        id = "acc_${System.currentTimeMillis()}",
-                                        title = name.trim().ifBlank { selectedProvider },
-                                        email = email.trim(),
+                                        id = "acc_live_${System.currentTimeMillis()}",
+                                        title = name.trim().ifBlank { cleanEmail.substringBefore("@").replaceFirstChar { it.uppercase() } },
+                                        email = cleanEmail,
                                         provider = selectedProvider,
-                                        accent = colors.accent
+                                        accent = colors.accent,
+                                        imapHost = imapHost.trim().ifBlank { preset.imapHost },
+                                        imapPort = imapPortText.toIntOrNull() ?: preset.imapPort,
+                                        smtpHost = smtpHost.trim().ifBlank { preset.smtpHost },
+                                        smtpPort = smtpPortText.toIntOrNull() ?: preset.smtpPort,
+                                        useStartTlsSmtp = useStartTls || (smtpPortText.toIntOrNull() == 587),
+                                        isLiveConnected = true
                                     )
-                                    onAccountAdded(acc, protectActivity)
+                                    onAccountAdded(acc, cleanPass, protectActivity)
                                     onDismiss()
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                                 size = GlasmioButtonSize.Large
                             ) {
-                                Text("Continue", fontWeight = FontWeight.SemiBold)
+                                Text("Connect & Sync Inbox", fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }

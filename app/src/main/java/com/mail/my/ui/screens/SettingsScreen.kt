@@ -22,7 +22,10 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import com.mail.my.data.model.MailAccount
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -89,6 +92,11 @@ fun SettingsScreen(
     onReduceTransparencyChange: (Boolean) -> Unit,
     hdrEffects: Boolean,
     onHdrEffectsChange: (Boolean) -> Unit,
+    accounts: List<MailAccount>,
+    showSampleMails: Boolean,
+    onShowSampleMailsChange: (Boolean) -> Unit,
+    onSyncAllAccounts: () -> Unit,
+    onRemoveAccount: (String) -> Unit,
     livePrefs: LiveUpdatePreferences,
     onLivePrefsChange: (LiveUpdatePreferences) -> Unit,
     onTestLiveUpdate: (LiveUpdateKind) -> Unit,
@@ -112,9 +120,13 @@ fun SettingsScreen(
         onDispose { onBindPageScroll(null) }
     }
 
+    val resolvedTopPad = headerPadding.calculateTopPadding() + 8.dp
+    LaunchedEffect(resolvedTopPad) {
+        if (listState.firstVisibleItemIndex == 0) listState.scrollToItem(0, 0)
+    }
     val bodyPadding = PaddingValues(
         start = IosPageHorizontalPadding,
-        top = headerPadding.calculateTopPadding(),
+        top = resolvedTopPad,
         end = IosPageHorizontalPadding,
         bottom = bottomPadding + 28.dp
     )
@@ -299,14 +311,46 @@ fun SettingsScreen(
 
             item(key = "sec_accounts_engine") {
                 Column(Modifier.fillMaxWidth()) {
-                    GlasmioPreferenceGroupTitle("Accounts & Glasmio 0.1.8")
+                    GlasmioPreferenceGroupTitle("Mail Accounts · Phase 2 Live Sync")
                     GlasmioGroupedList {
+                        val liveAccounts = accounts.filter { it.isLiveConnected }
+                        liveAccounts.forEachIndexed { idx, acc ->
+                            GlasmioListRow(
+                                title = acc.title,
+                                subtitle = "${acc.email} · ${acc.imapHost}",
+                                systemName = "envelope.fill",
+                                showTopSeparator = idx > 0,
+                                showDisclosure = false,
+                                trailing = {
+                                    Text(
+                                        text = "Remove",
+                                        style = IosTypography.footnote,
+                                        color = colors.destructive,
+                                        modifier = Modifier.clickable { onRemoveAccount(acc.id) }
+                                    )
+                                }
+                            )
+                        }
                         GlasmioPreferenceEntry(
-                            title = { Text("Add Mail Account") },
-                            description = "Google, Outlook, Yahoo, iCloud or IMAP/SMTP",
+                            title = { Text("Add Live Mail Account") },
+                            description = "Connect Gmail (App Password), Outlook, Yahoo, iCloud or Custom IMAP/SMTP",
                             icon = { SfIcon("plus.circle.fill", null, tint = colors.accent) },
-                            showTopSeparator = false,
+                            showTopSeparator = liveAccounts.isNotEmpty(),
                             onClick = onOpenAddAccount
+                        )
+                        if (liveAccounts.isNotEmpty()) {
+                            GlasmioPreferenceEntry(
+                                title = { Text("Sync Live Accounts Now") },
+                                description = "Fetch latest real messages over encrypted IMAP",
+                                icon = { SfIcon("arrow.clockwise", null, tint = Color(0xFF34C759)) },
+                                onClick = onSyncAllAccounts
+                            )
+                        }
+                        GlasmioSwitchPreference(
+                            title = { Text("Show Sample Preview Mails") },
+                            description = "Display sample OTP, Delivery, Ticket & Bank cards alongside real mail",
+                            checked = showSampleMails,
+                            onCheckedChange = onShowSampleMailsChange
                         )
                         GlasmioPreferenceEntry(
                             title = { Text("Adaptive & Material Glass Preview") },
@@ -322,7 +366,7 @@ fun SettingsScreen(
                         GlasmioPreferenceEntry(
                             title = { Text("Engine") },
                             trailingContent = {
-                                Text("Glasmio 0.1.8 · UI Lock v2.5", style = IosTypography.body, color = colors.secondaryContent)
+                                Text("Glasmio 0.1.8 · Phase 2 Live IMAP/SMTP", style = IosTypography.body, color = colors.secondaryContent)
                             }
                         )
                     }
