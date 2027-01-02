@@ -312,11 +312,12 @@ fun DocumentViewerSheet(
     ) {
         val sp = LocalGlasmioSheetContentPadding.current
         val topClearance = sp.calculateTopPadding() + 10.dp
-        Box(
+        SheetScopedGlassHost(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-        ) {
+                .weight(1f),
+            backgroundColor = if (colors.isDark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7)
+        ) { _ ->
             when (val state = loaded) {
                 LoadedDocContent.Loading -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

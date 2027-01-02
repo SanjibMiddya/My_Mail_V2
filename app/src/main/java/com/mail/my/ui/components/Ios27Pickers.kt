@@ -543,10 +543,10 @@ fun Ios27DocumentPickerSheet(
         }
     ) {
         val sheetPadding = LocalGlasmioSheetContentPadding.current
+        SheetScopedGlassHost(modifier = Modifier.fillMaxWidth().weight(1f)) { _ ->
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
+                .fillMaxSize()
                 .padding(top = sheetPadding.calculateTopPadding() + 6.dp)
         ) {
             Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
@@ -704,6 +704,7 @@ fun Ios27DocumentPickerSheet(
                     }
                 }
             }
+        }
         }
     }
 }

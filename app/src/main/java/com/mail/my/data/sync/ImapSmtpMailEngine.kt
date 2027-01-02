@@ -17,6 +17,7 @@ import jakarta.mail.Message
 import jakarta.mail.Multipart
 import jakarta.mail.Part
 import jakarta.mail.PasswordAuthentication
+import jakarta.mail.Provider
 import jakarta.mail.Session
 import jakarta.mail.Transport
 import jakarta.mail.UIDFolder
@@ -67,6 +68,15 @@ object ImapSmtpMailEngine {
 
     fun presetForProvider(provider: String, email: String = ""): MailServerPreset {
         val domain = email.substringAfter("@", "").lowercase()
+        if (domain == "shriramfinance.me") {
+            return MailServerPreset(
+                imapHost = "shriramfinance.icewarpcloud.in",
+                imapPort = 993,
+                smtpHost = "shriramfinance.icewarpcloud.in",
+                smtpPort = 465,
+                useStartTlsSmtp = false
+            )
+        }
         return when {
             provider.contains("Google", true) || domain == "gmail.com" || domain == "googlemail.com" ->
                 MailServerPreset("imap.gmail.com", 993, "smtp.gmail.com", 465, false)
@@ -86,30 +96,75 @@ object ImapSmtpMailEngine {
         }
     }
 
-    private fun createImapSession(host: String, port: Int): Session {
-        val props = Properties().apply {
-            put("mail.store.protocol", "imaps")
-            put("mail.imaps.host", host)
-            put("mail.imaps.port", port.toString())
-            put("mail.imaps.ssl.enable", "true")
-            put("mail.imaps.connectiontimeout", "12000")
-            put("mail.imaps.timeout", "15000")
-            put("mail.imaps.writetimeout", "12000")
+    private inline fun <T> withMailClassLoader(block: () -> T): T {
+        val thread = Thread.currentThread()
+        val prev = thread.contextClassLoader
+        thread.contextClassLoader = ImapSmtpMailEngine::class.java.classLoader
+        return try {
+            block()
+        } finally {
+            thread.contextClassLoader = prev
         }
-        return Session.getInstance(props)
+    }
+
+    private fun resolveMailClass(vararg candidates: String): String {
+        val cl = ImapSmtpMailEngine::class.java.classLoader
+        return candidates.firstOrNull { name ->
+            runCatching { Class.forName(name, false, cl) }.isSuccess
+        } ?: candidates.first()
+    }
+
+    private fun registerProviders(session: Session) {
+        val imapsCls = resolveMailClass("org.eclipse.angus.mail.imap.IMAPSSLStore", "com.sun.mail.imap.IMAPSSLStore")
+        val imapCls = resolveMailClass("org.eclipse.angus.mail.imap.IMAPStore", "com.sun.mail.imap.IMAPStore")
+        val smtpsCls = resolveMailClass("org.eclipse.angus.mail.smtp.SMTPSSLTransport", "com.sun.mail.smtp.SMTPSSLTransport")
+        val smtpCls = resolveMailClass("org.eclipse.angus.mail.smtp.SMTPTransport", "com.sun.mail.smtp.SMTPTransport")
+        listOf(
+            Provider(Provider.Type.STORE, "imaps", imapsCls, "Angus", "2.0.3"),
+            Provider(Provider.Type.STORE, "imap", imapCls, "Angus", "2.0.3"),
+            Provider(Provider.Type.TRANSPORT, "smtps", smtpsCls, "Angus", "2.0.3"),
+            Provider(Provider.Type.TRANSPORT, "smtp", smtpCls, "Angus", "2.0.3")
+        ).forEach { p -> runCatching { session.addProvider(p) } }
+    }
+
+    private fun createImapSession(host: String, port: Int): Session {
+        val useSsl = port != 143
+        val proto = if (useSsl) "imaps" else "imap"
+        val props = Properties().apply {
+            put("mail.store.protocol", proto)
+            put("mail.$proto.host", host)
+            put("mail.$proto.port", port.toString())
+            put("mail.$proto.connectiontimeout", "15000")
+            put("mail.$proto.timeout", "18000")
+            put("mail.$proto.writetimeout", "15000")
+            if (useSsl) {
+                put("mail.imaps.ssl.enable", "true")
+                put("mail.imaps.ssl.protocols", "TLSv1.2 TLSv1.3")
+                put("mail.imaps.ssl.checkserveridentity", "true")
+            } else {
+                put("mail.imap.starttls.enable", "true")
+                put("mail.imap.ssl.protocols", "TLSv1.2 TLSv1.3")
+            }
+        }
+        return Session.getInstance(props).also { registerProviders(it) }
     }
 
     private fun createSmtpSession(account: MailAccount, password: String): Session {
+        val startTls = account.useStartTlsSmtp || account.smtpPort == 587
+        val proto = if (startTls) "smtp" else "smtps"
         val props = Properties().apply {
-            put("mail.smtp.auth", "true")
-            put("mail.smtp.host", account.smtpHost)
-            put("mail.smtp.port", account.smtpPort.toString())
-            put("mail.smtp.connectiontimeout", "12000")
-            put("mail.smtp.timeout", "15000")
-            if (account.useStartTlsSmtp || account.smtpPort == 587) {
+            put("mail.transport.protocol", proto)
+            put("mail.$proto.auth", "true")
+            put("mail.$proto.host", account.smtpHost)
+            put("mail.$proto.port", account.smtpPort.toString())
+            put("mail.$proto.connectiontimeout", "15000")
+            put("mail.$proto.timeout", "18000")
+            if (startTls) {
                 put("mail.smtp.starttls.enable", "true")
+                put("mail.smtp.ssl.protocols", "TLSv1.2 TLSv1.3")
             } else {
-                put("mail.smtp.ssl.enable", "true")
+                put("mail.smtps.ssl.enable", "true")
+                put("mail.smtps.ssl.protocols", "TLSv1.2 TLSv1.3")
             }
         }
         return Session.getInstance(
@@ -118,7 +173,7 @@ object ImapSmtpMailEngine {
                 override fun getPasswordAuthentication(): PasswordAuthentication =
                     PasswordAuthentication(account.email, password)
             }
-        )
+        ).also { registerProviders(it) }
     }
 
     suspend fun verifyConnection(
@@ -128,15 +183,18 @@ object ImapSmtpMailEngine {
         imapPort: Int
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val session = createImapSession(imapHost, imapPort)
-            val store = session.getStore("imaps")
-            try {
-                store.connect(imapHost, imapPort, email.trim(), password)
-                val inbox = store.getFolder("INBOX")
-                inbox.open(Folder.READ_ONLY)
-                inbox.close(false)
-            } finally {
-                runCatching { store.close() }
+            withMailClassLoader {
+                val proto = if (imapPort != 143) "imaps" else "imap"
+                val session = createImapSession(imapHost, imapPort)
+                val store = session.getStore(proto)
+                try {
+                    store.connect(imapHost, imapPort, email.trim(), password)
+                    val inbox = store.getFolder("INBOX")
+                    inbox.open(Folder.READ_ONLY)
+                    inbox.close(false)
+                } finally {
+                    runCatching { store.close() }
+                }
             }
         }
     }
@@ -148,9 +206,11 @@ object ImapSmtpMailEngine {
         maxMessages: Int = 35
     ): Result<List<MailItem>> = withContext(Dispatchers.IO) {
         runCatching {
+            withMailClassLoader {
             val host = account.imapHost.ifBlank { presetForProvider(account.provider, account.email).imapHost }
+            val proto = if (account.imapPort != 143) "imaps" else "imap"
             val session = createImapSession(host, account.imapPort)
-            val store = session.getStore("imaps")
+            val store = session.getStore(proto)
             val synced = mutableListOf<MailItem>()
             try {
                 store.connect(host, account.imapPort, account.email, password)
@@ -177,6 +237,7 @@ object ImapSmtpMailEngine {
                 runCatching { store.close() }
             }
             synced
+            }
         }
     }
 
@@ -222,7 +283,17 @@ object ImapSmtpMailEngine {
                     setContent(multipart)
                 }
             }
-            Transport.send(msg)
+            withMailClassLoader {
+                val startTls = account.useStartTlsSmtp || account.smtpPort == 587
+                val proto = if (startTls) "smtp" else "smtps"
+                val transport = session.getTransport(proto)
+                try {
+                    transport.connect(account.smtpHost, account.smtpPort, account.email, password)
+                    transport.sendMessage(msg, msg.allRecipients)
+                } finally {
+                    runCatching { transport.close() }
+                }
+            }
         }
     }
 
@@ -235,8 +306,10 @@ object ImapSmtpMailEngine {
     ) = withContext(Dispatchers.IO) {
         if (!account.isLiveConnected || serverUid <= 0L) return@withContext
         runCatching {
+            withMailClassLoader {
+            val proto = if (account.imapPort != 143) "imaps" else "imap"
             val session = createImapSession(account.imapHost, account.imapPort)
-            val store = session.getStore("imaps")
+            val store = session.getStore(proto)
             try {
                 store.connect(account.imapHost, account.imapPort, account.email, password)
                 val inbox = store.getFolder("INBOX")
@@ -249,6 +322,7 @@ object ImapSmtpMailEngine {
                 }
             } finally {
                 runCatching { store.close() }
+            }
             }
         }
     }

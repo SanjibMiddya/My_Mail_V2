@@ -88,6 +88,7 @@ import com.mail.my.data.model.AttachmentDraft
 import com.mail.my.data.model.DraftSnapshot
 import com.mail.my.data.model.MailAccount
 import com.mail.my.ui.components.DocumentPreviewRequest
+import com.mail.my.ui.components.SheetScopedGlassHost
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.systemGray5
@@ -374,24 +375,275 @@ fun ComposeSheet(
         }
     ) {
         val sheetPadding = LocalGlasmioSheetContentPadding.current
-        val composeBodyBackdrop = rememberLayerBackdrop()
-        val sheetSurfaceBg = colors.groupedBackground
         val anyPanelOpen = showFormatBar || showAiWritingBar || showAttachMenu
 
-        Box(Modifier.fillMaxWidth().weight(1f)) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(sheetSurfaceBg)
-                    .layerBackdrop(composeBodyBackdrop)
-                    .trackBackdropPosition(composeBodyBackdrop)
-            ) {
-                // Provide composeBodyBackdrop INSIDE sheet body so `From` GlasmioPopUpButton samples Compose, NEVER Inbox!
-                CompositionLocalProvider(
-                    LocalGlassBackdrop provides composeBodyBackdrop,
-                    LocalBlurBackdrop provides composeBodyBackdrop
+        // Unified SheetScopedGlassHost: layerBackdrop BEFORE background (NEVER shows Inbox!) + Glasmio Liquid Glass Copy everywhere!
+        SheetScopedGlassHost(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            backgroundColor = colors.groupedBackground,
+            overlay = { composeBodyBackdrop ->
+                // Tap ANYWHERE outside AI Writing or Format (`Aa`) menu to dismiss immediately!
+                if (showAiWritingBar || showFormatBar) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                showAiWritingBar = false
+                                showFormatBar = false
+                            }
+                    )
+                }
+
+                // Floating Liquid Glass Panels + Utility Pill + Glasmio SDF Paperclip Menu
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            bottom = sheetPadding.calculateBottomPadding() + 12.dp
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                GlasmioSheetCardList(
+                    AnimatedVisibility(visible = showAiWritingBar, enter = panelEnter, exit = panelExit) {
+                        GlassSurface(
+                            backdrop = composeBodyBackdrop,
+                            shape = ContinuousRoundedRectangle(22.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    SfIcon("wand.and.stars", null, size = 15.dp, tint = Color(0xFFBF5AF2))
+                                    Text("AI Writing Tools", style = IosTypography.subheadline, fontWeight = FontWeight.SemiBold, color = LocalContentColor.current)
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalFadeEdges()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 14.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    WritingToolTone.entries.forEach { tone ->
+                                        val isRedraftAll = tone == WritingToolTone.REDRAFT_ALL
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(if (isRedraftAll) colors.accent else colors.accent.copy(alpha = 0.16f))
+                                                .clickable {
+                                                    val res = SmartMailIntelligence.applyFullRedraft(subjectField.text, bodyField.text, tone)
+                                                    subjectField = TextFieldValue(res.subject, TextRange(res.subject.length))
+                                                    bodyField = TextFieldValue(res.body, TextRange(res.body.length))
+                                                    showAiWritingBar = false
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            SfIcon(tone.sfSymbol, null, size = 13.dp, tint = if (isRedraftAll) Color.White else colors.accent)
+                                            Text(tone.label, style = IosTypography.footnote, fontWeight = FontWeight.SemiBold, color = if (isRedraftAll) Color.White else colors.accent)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(visible = showFormatBar, enter = panelEnter, exit = panelExit) {
+                        GlassSurface(
+                            backdrop = composeBodyBackdrop,
+                            shape = ContinuousRoundedRectangle(22.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalFadeEdges()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 14.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    ComposeFontChoice.entries.forEach { fontChoice ->
+                                        val active = selectedFont == fontChoice
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(ContinuousRoundedRectangle(10.dp))
+                                                .background(if (active) colors.accent else colors.systemGray5)
+                                                .clickable { selectedFont = fontChoice }
+                                                .padding(horizontal = 11.dp, vertical = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = fontChoice.label,
+                                                style = IosTypography.footnote.copy(fontFamily = fontChoice.family),
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (active) Color.White else colors.content
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    FormatToggleChip("bold", isBold, Modifier.weight(1f)) { isBold = !isBold }
+                                    FormatToggleChip("italic", isItalic, Modifier.weight(1f)) { isItalic = !isItalic }
+                                    FormatToggleChip("underline", isUnderline, Modifier.weight(1f)) { isUnderline = !isUnderline }
+                                    FormatToggleChip("strikethrough", isStrike, Modifier.weight(1f)) { isStrike = !isStrike }
+                                    FormatToggleChip("minus", false, Modifier.weight(0.8f)) { bodySizeDelta = (bodySizeDelta - 2).coerceAtLeast(-4) }
+                                    FormatToggleChip("plus", false, Modifier.weight(0.8f)) { bodySizeDelta = (bodySizeDelta + 2).coerceAtMost(7) }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        listOf(
+                                            Color.Unspecified,
+                                            Color(0xFF007AFF),
+                                            Color(0xFF34C759),
+                                            Color(0xFFFF9500),
+                                            Color(0xFFFF3B30),
+                                            Color(0xFFAF52DE)
+                                        ).forEach { swatch ->
+                                            val drawCol = if (swatch == Color.Unspecified) colors.content else swatch
+                                            val selected = textTint == swatch
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(24.dp)
+                                                    .clip(CircleShape)
+                                                    .background(drawCol)
+                                                    .border(if (selected) 2.dp else 0.dp, colors.accent, CircleShape)
+                                                    .clickable { textTint = swatch }
+                                            )
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        FormatToggleChip("text.alignleft", textAlign == TextAlign.Start, Modifier.size(34.dp)) { textAlign = TextAlign.Start }
+                                        FormatToggleChip("text.aligncenter", textAlign == TextAlign.Center, Modifier.size(34.dp)) { textAlign = TextAlign.Center }
+                                        FormatToggleChip("text.alignright", textAlign == TextAlign.End, Modifier.size(34.dp)) { textAlign = TextAlign.End }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    val pillH = GlasmioTheme.dimensions.iconButtonSize
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        GlassSurface(
+                            backdrop = composeBodyBackdrop,
+                            shape = Capsule(),
+                            nativeNavigationFlex = true,
+                            modifier = Modifier.height(pillH)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                ComposePillIcon("wand.and.stars", showAiWritingBar) {
+                                    val next = !showAiWritingBar
+                                    showAiWritingBar = next
+                                    if (next) { showFormatBar = false; showAttachMenu = false }
+                                }
+                                ComposePillIcon("textformat", showFormatBar) {
+                                    val next = !showFormatBar
+                                    showFormatBar = next
+                                    if (next) { showAiWritingBar = false; showAttachMenu = false }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .glasmioMenuAnchor(attachMenuAnchor, onOpenMenu = {
+                                            showAiWritingBar = false
+                                            showFormatBar = false
+                                            showAttachMenu = true
+                                        })
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null
+                                        ) {
+                                            showAiWritingBar = false
+                                            showFormatBar = false
+                                            showAttachMenu = true
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    SfIcon(
+                                        systemName = "paperclip",
+                                        contentDescription = "Attach",
+                                        size = 21.dp,
+                                        tint = if (showAttachMenu) colors.accent else LocalContentColor.current
+                                    )
+                                }
+                            }
+                        }
+
+                        if (hasContent) {
+                            GlassSurface(
+                                backdrop = composeBodyBackdrop,
+                                shape = Capsule(),
+                                nativeNavigationFlex = true,
+                                onClick = { onMinimizeDraft(buildSnapshot()) },
+                                modifier = Modifier.height(pillH)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    SfIcon("chevron.down", null, size = 13.dp, tint = colors.accent)
+                                    Text("Minimize", style = IosTypography.subheadline, fontWeight = FontWeight.SemiBold, color = LocalContentColor.current)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (showAttachMenu) {
+                    GlasmioCascadingMenu(
+                        anchorBounds = attachMenuAnchor.bounds,
+                        menuAnchorState = attachMenuAnchor,
+                        title = "Attach",
+                        expandedDescription = "Attachment options",
+                        collapsedDescription = "Close",
+                        onDismiss = { showAttachMenu = false },
+                        items = ComposeAttachmentAction.entries.map { action ->
+                            GlasmioCascadingMenuItem(
+                                title = action.label,
+                                systemName = action.sfSymbol,
+                                onClick = { onRequestAttachmentAction(action) }
+                            )
+                        }
+                    )
+                }
+            }
+        ) { _ ->
+            GlasmioSheetCardList(
                     modifier = Modifier.fillMaxWidth(),
                     state = listState,
                     contentPadding = PaddingValues(
@@ -778,279 +1030,6 @@ fun ComposeSheet(
                             )
                         }
                     }
-                }
-                }
-            }
-
-            // Tap ANYWHERE outside AI Writing or Format (`Aa`) menu to dismiss immediately!
-            if (showAiWritingBar || showFormatBar) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) {
-                            showAiWritingBar = false
-                            showFormatBar = false
-                        }
-                )
-            }
-
-            // 5. Floating Liquid Glass Panels + Utility Pill (Glasmio Native SDF Menus + Outside-Tap Dismiss + Uniform 21.dp Icons!)
-            CompositionLocalProvider(
-                LocalGlassBackdrop provides composeBodyBackdrop,
-                LocalBlurBackdrop provides composeBodyBackdrop
-            ) {
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(
-                            start = 16.dp,
-                            end = 16.dp,
-                            bottom = sheetPadding.calculateBottomPadding() + 12.dp
-                        ),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    // A) AI Writing Tools Panel (Subject+Body Redraft + Right-Edge Smooth Fade Mask!)
-                    AnimatedVisibility(visible = showAiWritingBar, enter = panelEnter, exit = panelExit) {
-                        GlassSurface(
-                            backdrop = composeBodyBackdrop,
-                            shape = ContinuousRoundedRectangle(22.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    SfIcon("wand.and.stars", null, size = 15.dp, tint = Color(0xFFBF5AF2))
-                                    Text("AI Writing Tools", style = IosTypography.subheadline, fontWeight = FontWeight.SemiBold, color = LocalContentColor.current)
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalFadeEdges()
-                                        .horizontalScroll(rememberScrollState())
-                                        .padding(horizontal = 14.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    WritingToolTone.entries.forEach { tone ->
-                                        val isRedraftAll = tone == WritingToolTone.REDRAFT_ALL
-                                        Row(
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(if (isRedraftAll) colors.accent else colors.accent.copy(alpha = 0.16f))
-                                                .clickable {
-                                                    val res = SmartMailIntelligence.applyFullRedraft(subjectField.text, bodyField.text, tone)
-                                                    subjectField = TextFieldValue(res.subject, TextRange(res.subject.length))
-                                                    bodyField = TextFieldValue(res.body, TextRange(res.body.length))
-                                                    showAiWritingBar = false
-                                                }
-                                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            SfIcon(tone.sfSymbol, null, size = 13.dp, tint = if (isRedraftAll) Color.White else colors.accent)
-                                            Text(tone.label, style = IosTypography.footnote, fontWeight = FontWeight.SemiBold, color = if (isRedraftAll) Color.White else colors.accent)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // B) Format (`Aa`) Panel with Font Family Selector (`4320.jpg` — Flaw #8!) + B/I/U/S + Size + Swatches + Align!
-                    AnimatedVisibility(visible = showFormatBar, enter = panelEnter, exit = panelExit) {
-                        GlassSurface(
-                            backdrop = composeBodyBackdrop,
-                            shape = ContinuousRoundedRectangle(22.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                // Font Selector Row with smooth horizontal fade edges!
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalFadeEdges()
-                                        .horizontalScroll(rememberScrollState())
-                                        .padding(horizontal = 14.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    ComposeFontChoice.entries.forEach { fontChoice ->
-                                        val active = selectedFont == fontChoice
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(ContinuousRoundedRectangle(10.dp))
-                                                .background(if (active) colors.accent else colors.systemGray5)
-                                                .clickable { selectedFont = fontChoice }
-                                                .padding(horizontal = 11.dp, vertical = 6.dp)
-                                        ) {
-                                            Text(
-                                                text = fontChoice.label,
-                                                style = IosTypography.footnote.copy(fontFamily = fontChoice.family),
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = if (active) Color.White else colors.content
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    FormatToggleChip("bold", isBold, Modifier.weight(1f)) { isBold = !isBold }
-                                    FormatToggleChip("italic", isItalic, Modifier.weight(1f)) { isItalic = !isItalic }
-                                    FormatToggleChip("underline", isUnderline, Modifier.weight(1f)) { isUnderline = !isUnderline }
-                                    FormatToggleChip("strikethrough", isStrike, Modifier.weight(1f)) { isStrike = !isStrike }
-                                    FormatToggleChip("minus", false, Modifier.weight(0.8f)) { bodySizeDelta = (bodySizeDelta - 2).coerceAtLeast(-4) }
-                                    FormatToggleChip("plus", false, Modifier.weight(0.8f)) { bodySizeDelta = (bodySizeDelta + 2).coerceAtMost(7) }
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        listOf(
-                                            Color.Unspecified,
-                                            Color(0xFF007AFF),
-                                            Color(0xFF34C759),
-                                            Color(0xFFFF9500),
-                                            Color(0xFFFF3B30),
-                                            Color(0xFFAF52DE)
-                                        ).forEach { swatch ->
-                                            val drawCol = if (swatch == Color.Unspecified) colors.content else swatch
-                                            val selected = textTint == swatch
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(24.dp)
-                                                    .clip(CircleShape)
-                                                    .background(drawCol)
-                                                    .border(if (selected) 2.dp else 0.dp, colors.accent, CircleShape)
-                                                    .clickable { textTint = swatch }
-                                            )
-                                        }
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        FormatToggleChip("text.alignleft", textAlign == TextAlign.Start, Modifier.size(34.dp)) { textAlign = TextAlign.Start }
-                                        FormatToggleChip("text.aligncenter", textAlign == TextAlign.Center, Modifier.size(34.dp)) { textAlign = TextAlign.Center }
-                                        FormatToggleChip("text.alignright", textAlign == TextAlign.End, Modifier.size(34.dp)) { textAlign = TextAlign.End }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // D) Compact iOS 27 Floating Liquid Glass Utility Pill (`AI | Aa | Paperclip`) + Minimize Pill
-                    // Exact Apple HIG height (`GlasmioTheme.dimensions.iconButtonSize`) & uniform 21.dp icons!
-                    val pillH = GlasmioTheme.dimensions.iconButtonSize
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        GlassSurface(
-                            backdrop = composeBodyBackdrop,
-                            shape = Capsule(),
-                            nativeNavigationFlex = true,
-                            modifier = Modifier.height(pillH)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                ComposePillIcon("wand.and.stars", showAiWritingBar) {
-                                    val next = !showAiWritingBar
-                                    showAiWritingBar = next
-                                    if (next) { showFormatBar = false; showAttachMenu = false }
-                                }
-                                ComposePillIcon("textformat", showFormatBar) {
-                                    val next = !showFormatBar
-                                    showFormatBar = next
-                                    if (next) { showAiWritingBar = false; showAttachMenu = false }
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .glasmioMenuAnchor(attachMenuAnchor, onOpenMenu = {
-                                            showAiWritingBar = false
-                                            showFormatBar = false
-                                            showAttachMenu = true
-                                        })
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null
-                                        ) {
-                                            showAiWritingBar = false
-                                            showFormatBar = false
-                                            showAttachMenu = true
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    SfIcon(
-                                        systemName = "paperclip",
-                                        contentDescription = "Attach",
-                                        size = 21.dp,
-                                        tint = if (showAttachMenu) colors.accent else LocalContentColor.current
-                                    )
-                                }
-                            }
-                        }
-
-                        if (hasContent) {
-                            GlassSurface(
-                                backdrop = composeBodyBackdrop,
-                                shape = Capsule(),
-                                nativeNavigationFlex = true,
-                                onClick = { onMinimizeDraft(buildSnapshot()) },
-                                modifier = Modifier.height(pillH)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 16.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    SfIcon("chevron.down", null, size = 13.dp, tint = colors.accent)
-                                    Text("Minimize", style = IosTypography.subheadline, fontWeight = FontWeight.SemiBold, color = LocalContentColor.current)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Authentic Glasmio C++ SDF Morphing Menu for Paperclip (Reflects Compose, auto tap-outside dismiss!)
-                if (showAttachMenu) {
-                    GlasmioCascadingMenu(
-                        anchorBounds = attachMenuAnchor.bounds,
-                        menuAnchorState = attachMenuAnchor,
-                        title = "Attach",
-                        expandedDescription = "Attachment options",
-                        collapsedDescription = "Close",
-                        onDismiss = { showAttachMenu = false },
-                        items = ComposeAttachmentAction.entries.map { action ->
-                            GlasmioCascadingMenuItem(
-                                title = action.label,
-                                systemName = action.sfSymbol,
-                                onClick = { onRequestAttachmentAction(action) }
-                            )
-                        }
-                    )
-                }
             }
         }
     }

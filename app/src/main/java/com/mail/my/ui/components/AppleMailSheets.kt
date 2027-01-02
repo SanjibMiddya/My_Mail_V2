@@ -18,6 +18,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -123,7 +127,7 @@ fun FiltersSheet(
         }
     ) {
         val sp = LocalGlasmioSheetContentPadding.current
-        Box(Modifier.fillMaxWidth().weight(1f)) {
+        SheetScopedGlassHost(Modifier.fillMaxWidth().weight(1f)) { _ ->
             GlasmioSheetCardList(
                 modifier = Modifier.fillMaxSize(),
                 state = listState,
@@ -244,7 +248,7 @@ fun RemindMeSheet(
         }
     ) {
         val sp = LocalGlasmioSheetContentPadding.current
-        Box(Modifier.fillMaxWidth().weight(1f)) {
+        SheetScopedGlassHost(Modifier.fillMaxWidth().weight(1f)) { _ ->
             GlasmioSheetCardList(
                 modifier = Modifier.fillMaxSize(),
                 state = listState,
@@ -342,7 +346,7 @@ fun CategorizeSenderSheet(
         }
     ) {
         val sp = LocalGlasmioSheetContentPadding.current
-        Box(Modifier.fillMaxWidth().weight(1f)) {
+        SheetScopedGlassHost(Modifier.fillMaxWidth().weight(1f)) { _ ->
             GlasmioSheetCardList(
                 modifier = Modifier.fillMaxSize(),
                 state = listState,
@@ -426,7 +430,7 @@ fun AboutCategoriesSheet(
         }
     ) {
         val sp = LocalGlasmioSheetContentPadding.current
-        Box(Modifier.fillMaxWidth().weight(1f)) {
+        SheetScopedGlassHost(Modifier.fillMaxWidth().weight(1f)) { _ ->
             GlasmioSheetCardList(
                 modifier = Modifier.fillMaxSize(),
                 state = listState,
@@ -525,7 +529,7 @@ fun VipListSheet(
         }
     ) {
         val sp = LocalGlasmioSheetContentPadding.current
-        Box(Modifier.fillMaxWidth().weight(1f)) {
+        SheetScopedGlassHost(Modifier.fillMaxWidth().weight(1f)) { _ ->
             GlasmioSheetCardList(
                 modifier = Modifier.fillMaxSize(),
                 state = listState,
@@ -647,7 +651,7 @@ fun NewMailboxSheet(
         }
     ) {
         val sp = LocalGlasmioSheetContentPadding.current
-        Box(Modifier.fillMaxWidth().weight(1f)) {
+        SheetScopedGlassHost(Modifier.fillMaxWidth().weight(1f)) { _ ->
             GlasmioSheetCardList(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp, sp.calculateTopPadding() + 8.dp, 16.dp, sp.calculateBottomPadding() + 24.dp)
@@ -728,7 +732,7 @@ fun ReaderReplyActionSheet(
         }
     ) {
         val sp = LocalGlasmioSheetContentPadding.current
-        Box(Modifier.fillMaxWidth().weight(1f)) {
+        SheetScopedGlassHost(Modifier.fillMaxWidth().weight(1f)) { _ ->
             GlasmioSheetCardList(
                 modifier = Modifier.fillMaxSize(),
                 state = listState,
@@ -827,6 +831,7 @@ fun AddAccountFlowSheet(
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
     var imapHost by remember { mutableStateOf("imap.gmail.com") }
     var imapPortText by remember { mutableStateOf("993") }
     var smtpHost by remember { mutableStateOf("smtp.gmail.com") }
@@ -915,7 +920,7 @@ fun AddAccountFlowSheet(
         }
     ) {
         val sp = LocalGlasmioSheetContentPadding.current
-        Box(Modifier.fillMaxWidth().weight(1f)) {
+        SheetScopedGlassHost(Modifier.fillMaxWidth().weight(1f)) { _ ->
             GlasmioSheetCardList(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp, sp.calculateTopPadding() + 8.dp, 16.dp, sp.calculateBottomPadding() + 28.dp)
@@ -962,23 +967,57 @@ fun AddAccountFlowSheet(
                                     value = email,
                                     onValueChange = {
                                         email = it
-                                        if (isCustomProvider && it.contains("@")) applyPreset(selectedProvider, it)
+                                        val dom = it.substringAfter("@", "").trim().lowercase()
+                                        if (dom == "shriramfinance.me" || (isCustomProvider && dom.contains("."))) {
+                                            applyPreset(selectedProvider, it)
+                                        }
                                     },
                                     placeholder = "Email (you@gmail.com)",
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
                                 )
-                                GlasmioTextField(
-                                    value = password,
-                                    onValueChange = { password = it },
-                                    placeholder = if (selectedProvider == "Google") "16-char Google App Password" else "App Password / Mail Password",
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
-                                )
+                                // Masked Password Field with Show/Hide toggle (safe for privacy & screenshots!)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        if (password.isEmpty()) {
+                                            Text(
+                                                text = if (selectedProvider == "Google" && !email.endsWith("@shriramfinance.me", true)) "16-char Google App Password" else "Password / App Password",
+                                                style = IosTypography.body,
+                                                color = colors.tertiaryContent
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = password,
+                                            onValueChange = { password = it },
+                                            singleLine = true,
+                                            textStyle = IosTypography.body.copy(color = colors.content),
+                                            cursorBrush = SolidColor(colors.accent),
+                                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    Text(
+                                        text = if (showPassword) "Hide" else "Show",
+                                        style = IosTypography.footnote,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.accent,
+                                        modifier = Modifier.clickable { showPassword = !showPassword }
+                                    )
+                                }
                             }
                             GlasmioGroupedTableFooter(
-                                if (selectedProvider == "Google") {
-                                    "Gmail requires a 16-character App Password (Google Account → Security → 2-Step Verification → App passwords). Stored locally with Android Keystore AES-256 encryption."
-                                } else {
-                                    "Verified live over TLS ($imapHost:$imapPortText). Credentials are encrypted on-device with Android Keystore."
+                                when {
+                                    email.trim().endsWith("@shriramfinance.me", ignoreCase = true) ->
+                                        "Auto-configured IceWarp Cloud ($imapHost:$imapPortText / SMTP $smtpPortText). Credentials are encrypted on-device with Android Keystore."
+                                    selectedProvider == "Google" ->
+                                        "Gmail requires a 16-character App Password (Google Account → Security → 2-Step Verification → App passwords). Stored locally with Android Keystore AES-256 encryption."
+                                    else ->
+                                        "Verified live over TLS ($imapHost:$imapPortText). Credentials are encrypted on-device with Android Keystore."
                                 }
                             )
                         }

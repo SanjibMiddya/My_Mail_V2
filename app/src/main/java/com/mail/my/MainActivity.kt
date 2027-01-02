@@ -338,6 +338,8 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
     val headerMotion = remember { GlasmioNavHeaderMotion(ROUTE_INBOX) }
     // Live State<Float> map so GlasmioHeaderScrollState reads scroll collapse in real-time (ZERO double-title bug — Flaw #7!)
     val collapseStateMap = remember { mutableStateMapOf<String, State<Float>>() }
+    // Reactive headerPadding holder so memoized NavEntry lambdas ALWAYS recompose when statusBars insets arrive!
+    val liveHeaderPaddingState = remember { mutableStateOf(PaddingValues()) }
     val pageScrollMap = remember { mutableStateMapOf<String, ScrollableState?>() }
 
     val navigationScrollState = rememberGlasmioNavigationScrollState(
@@ -1555,6 +1557,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                         }
                                     }
                                 ) { headerPadding ->
+                                    liveHeaderPaddingState.value = headerPadding
                                     GlasmioNavDisplay(
                                         backStack = backStack,
                                         motion = headerMotion,
@@ -1563,6 +1566,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                         onBack = popRoute
                                     ) { entryKey ->
                                         NavEntry(key = entryKey, contentKey = entryKey) {
+                                            val currentHeaderPadding = liveHeaderPaddingState.value
                                             Box(
                                                 Modifier
                                                     .fillMaxSize()
@@ -1586,7 +1590,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                             accounts = accounts,
                                                             messages = messages,
                                                             editMode = mailboxesEditMode,
-                                                            headerPadding = headerPadding,
+                                                            headerPadding = currentHeaderPadding,
                                                             bottomPadding = 76.dp + extraDraftSpace,
                                                             onBindPageScroll = { pageScrollMap[entryKey] = it },
                                                             onBindCollapseState = { collapseStateMap[entryKey] = it },
@@ -1624,7 +1628,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                             isRefreshing = isRefreshing,
                                                             syncProgress = syncProgress,
                                                             onRefresh = triggerSync,
-                                                            headerPadding = headerPadding,
+                                                            headerPadding = currentHeaderPadding,
                                                             bottomPadding = 86.dp + extraDraftSpace,
                                                             onBindPageScroll = { pageScrollMap[entryKey] = it },
                                                             onBindCollapseState = { collapseStateMap[entryKey] = it },
@@ -1665,7 +1669,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                                 message = msg,
                                                                 contactPhoto = contactPhotoMap[msg.senderEmail.lowercase()],
                                                                 stepDirection = readerStepDirection,
-                                                                headerPadding = headerPadding,
+                                                                headerPadding = currentHeaderPadding,
                                                                 bottomPadding = 90.dp + extraDraftSpace,
                                                                 onBindPageScroll = { pageScrollMap[entryKey] = it },
                                                                 onBindCollapseState = { collapseStateMap[entryKey] = it },
@@ -1766,7 +1770,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                                     toastHost.show("No active OTP in Inbox", icon = { SfIcon("checkmark.circle.fill", null, tint = Color(0xFF34C759)) })
                                                                 }
                                                             },
-                                                            headerPadding = headerPadding,
+                                                            headerPadding = currentHeaderPadding,
                                                             bottomPadding = 24.dp,
                                                             onBindPageScroll = { pageScrollMap[entryKey] = it },
                                                             onBindCollapseState = { collapseStateMap[entryKey] = it },
@@ -1781,7 +1785,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
 
                                                     entryKey == ROUTE_GLASS_STUDIO -> {
                                                         GlassMaterialStudioScreen(
-                                                            headerPadding = headerPadding,
+                                                            headerPadding = currentHeaderPadding,
                                                             bottomPadding = 24.dp,
                                                             onBindCollapseState = { collapseStateMap[entryKey] = it }
                                                         )

@@ -339,6 +339,7 @@ private fun ThreadReaderBody(
                             shrinkTowards = Alignment.Top
                         )
                     ) {
+                        SelectionContainer {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -352,6 +353,7 @@ private fun ThreadReaderBody(
                             if (!aiSummary.actionHint.isNullOrBlank()) {
                                 Text(aiSummary.actionHint, style = IosTypography.caption1, color = colors.secondaryContent, modifier = Modifier.padding(top = 3.dp))
                             }
+                        }
                         }
                     }
                 }
@@ -400,12 +402,14 @@ private fun ThreadReaderBody(
                         }
                     }
 
-                    Text(
-                        text = message.subject,
-                        style = IosTypography.title2,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.content
-                    )
+                    SelectionContainer {
+                        Text(
+                            text = message.subject,
+                            style = IosTypography.title2,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.content
+                        )
+                    }
                 }
                 HorizontalDivider(Modifier.padding(horizontal = 18.dp), thickness = 0.5.dp, color = colors.separator)
             }

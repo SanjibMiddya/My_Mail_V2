@@ -18,8 +18,8 @@ android {
         applicationId = "com.mail.my"
         minSdk = 31
         targetSdk = 37
-        versionCode = 330
-        versionName = "3.0.0-phase2"
+        versionCode = 335
+        versionName = "3.1.0-phase2-live"
     }
 
     signingConfigs {
@@ -91,6 +91,7 @@ android {
 dependencies {
     implementation("jakarta.mail:jakarta.mail-api:2.1.3")
     implementation("org.eclipse.angus:angus-mail:2.0.3")
+    implementation("org.eclipse.angus:angus-activation:2.0.2")
     implementation("io.github.neoruaa.glasmio:glasmio-scaffold:0.1.8")
     implementation("io.github.neoruaa.glasmio:glasmio-preference:0.1.8")
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))
