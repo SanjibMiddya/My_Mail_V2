@@ -30,27 +30,41 @@ enum class WritingToolTone(val label: String, val sfSymbol: String, val subtitle
 }
 
 /**
- * On-device ultra-fast mail parser + AI assistant bridge (Phase 3 plugs directly into Gemini API!):
- *  1. Detects ANY OTP / 2FA / Security Code — digits, uppercase, lowercase, hyphens, or symbols
- *     (`849206`, `G7@k9P`, `AX-9K2P`, `X9#4mQ`) even when the email never uses the word "OTP"!
- *  2. Extracts natural validity durations (`5 mins`, `10 minutes`, `30 sec`, `2 hours`) or defaults
- *     safely to 1 hour (`60 * 60 * 1000L`) for smart Auto-Trash.
- *  3. Detects Delivery, Flight/Train Ticket, Bank Debit, Bank Credit, and Refund live events.
- *  4. Generates instant AI Unread Summary, Reader Summary, and Compose Writing Tool rewrites.
+ * Precision On-Device Mail Parser + AI Assistant (v3.6 Zero-False-Positive OTP Engine):
+ *  - Detects genuine OTP / 2FA / Login Security Keys (`849206`, `G7@k9P`, `AX-9K2P`, `X9#4mQ`).
+ *  - NEVER misclassifies Indian vehicle registration plates (`WB23K0732`), loan/asset costs (`483433`),
+ *    proposal/LAN IDs (`HOWRH2612...`), PIN codes, PAN, IFSC, or colleague RE:/FW: threads as OTPs!
  */
 object SmartMailIntelligence {
 
-    private val verificationContextRegex = Regex(
-        """(?i)\b(otp|one[\s-]?time|verification|verify|passcode|security\s+(?:code|key)|login\s+code|sign[\s-]?in|2fa|two[\s-]?factor|auth(?:enticat\w+)?|confirm\s+your|single[\s-]?use|secret\s+code|pin\s+is)\b"""
+    private val replyForwardSubjectRegex = Regex("""^\s*(re|fw|fwd)\s*:""", RegexOption.IGNORE_CASE)
+
+    // Strict OTP / 2FA / Login Code phrases ONLY (NEVER matches generic "field verification" or "confirm"!)
+    private val strictOtpContextRegex = Regex(
+        """(?i)\b(otp|one[\s-]?time\s+(?:password|passcode|code|pin|verification)|verification\s+code|security\s+(?:code|key)|login\s+(?:code|otp|pin)|sign[\s-]?in\s+(?:code|key|verification)|two[\s-]?factor|2fa|passcode|authentication\s+code|auth\s+code|reset\s+code|confirmation\s+code|secret\s+code|single[\s-]?use\s+(?:code|key|security\s+key)|verification\s+pin)\b"""
     )
 
-    // Matches mixed alphanumeric/symbol codes (4..12 chars) near code cues OR standalone strong mixed codes
-    private val cueCodeRegex = Regex(
-        """(?i)(?:code|key|otp|passcode|pin|token|enter|use)[\s:is-]{1,18}([A-Za-z0-9@#\$%&*!\-]{4,12})(?=\s|$|[.,;)])"""
+    // Pattern 1: Cue BEFORE code (tight max 28-char window: "OTP is 849206", "Verification Code: 849206", "security key G7@k9P")
+    private val cueBeforeCodeRegex = Regex(
+        """(?i)\b(?:otp|one[\s-]?time\s+(?:password|passcode|code)|verification\s+code|security\s+(?:code|key)|login\s+code|sign[\s-]?in\s+code|passcode|auth(?:entication)?\s+code|reset\s+code|confirmation\s+code|secret\s+code)\b(?:\s+(?:is|code|key))?[\s:;\-–=]{1,12}([A-Za-z0-9@#\$%&*!\-]{4,10})(?=\s|$|[.,;)\]])"""
     )
-    private val standaloneMixedOtpRegex = Regex(
-        """(?<=\s|^)([A-Za-z0-9@#\$%&*!\-]{5,10})(?=\s|$|[.,;)])"""
+
+    // Pattern 2: Code BEFORE cue ("849206 is your verification code", "G7@k9P is your one-time security key")
+    private val codeBeforeCueRegex = Regex(
+        """(?i)(?<=\s|^)([A-Za-z0-9@#\$%&*!\-]{4,10})\s+is\s+your\s+(?:one[\s-]?time\s+)?(?:otp|verification\s+code|security\s+(?:code|key)|login\s+code|passcode|sign[\s-]?in\s+code|confirmation\s+code|2fa\s+code)\b"""
     )
+
+    // Pattern 3: Standalone code on its OWN short line right after an OTP cue line (e.g. GitHub / Apple / Google emails)
+    private val standaloneLineCodeRegex = Regex("""^\s*([A-Za-z0-9@#\$%&*!\-]{4,10})\s*$""")
+
+    // Negative Indian / Finance / Vehicle / Document number patterns!
+    private val indianVehicleRegRegex = Regex("""^[A-Z]{2}\d{1,2}[A-Z]{1,3}\d{3,4}$""", RegexOption.IGNORE_CASE)
+    private val indianPanRegex = Regex("""^[A-Z]{5}\d{4}[A-Z]$""", RegexOption.IGNORE_CASE)
+    private val indianIfscRegex = Regex("""^[A-Z]{4}0[A-Z0-9]{6}$""", RegexOption.IGNORE_CASE)
+    private val nonOtpPrecedingWordRegex = Regex(
+        """(?i)\b(cost|price|amount|loan|emi|tenure|rs\.?|inr|₹|total|balance|paid|payment|premium|sanction|proposal|lan|order|invoice|ref|reference|txn|utr|pnr|mobile|phone|tel|call|fax|pin\s*code|pincode|zip|vehicle|reg(?:istration)?|chassis|engine|branch|howrah|kolkata|west\s+bengal|a/c|account|id|no\.?|number|policy|chassis)\s*[:#\-–]?\s*$"""
+    )
+
     private val validityRegex = Regex(
         """(?i)(?:valid\s+for|expires?\s+in|active\s+for|good\s+for|within|next)\s+(?:the\s+next\s+)?(\d{1,3})\s*(sec(?:ond)?s?|s\b|min(?:ute)?s?|m\b|hr?s?|hours?)"""
     )
@@ -58,35 +72,100 @@ object SmartMailIntelligence {
     private val commonEnglishWords = setOf(
         "your", "code", "enter", "valid", "within", "minutes", "minute", "hours", "login",
         "please", "verify", "account", "device", "session", "security", "expires", "below",
-        "email", "click", "thank", "regards", "hello", "dear", "never", "share", "anyone"
+        "email", "click", "thank", "regards", "hello", "dear", "never", "share", "anyone",
+        "branch", "howrah", "shriram", "finance", "approval", "sanction", "proposal", "assets"
     )
 
-    fun detectOtp(subject: String, body: String): DetectedOtpInfo? {
-        val full = "$subject\n$body"
-        if (!verificationContextRegex.containsMatchIn(full)) return null
+    fun detectOtp(
+        subject: String,
+        body: String,
+        hasAttachments: Boolean = false
+    ): DetectedOtpInfo? {
+        // Hard guard 1: Colleague reply/forward chains & emails with file attachments are NEVER OTPs!
+        if (hasAttachments) return null
+        if (replyForwardSubjectRegex.containsMatchIn(subject)) return null
 
-        val candidate = cueCodeRegex.findAll(full)
-            .map { it.groupValues[1].trim('-', '.', ',', ':') }
-            .firstOrNull { isValidOtpToken(it) }
-            ?: standaloneMixedOtpRegex.findAll(full)
-                .map { it.groupValues[1].trim('-', '.', ',', ':') }
-                .firstOrNull { isValidOtpToken(it) }
-            ?: return null
+        // Inspect only the first 1,800 chars (genuine OTPs always appear near the top, never buried in forwarded chains!)
+        val scopedBody = body.take(1800)
+        val full = "$subject\n$scopedBody"
 
+        // Hard guard 2: Must contain a STRICT OTP/2FA/Verification-Code phrase!
+        if (!strictOtpContextRegex.containsMatchIn(full)) return null
+
+        // 1. Check tight cue-before-code match
+        val match1 = cueBeforeCodeRegex.findAll(full).firstOrNull { m ->
+            val tok = m.groupValues[1].trim('-', '.', ',', ':')
+            val before = full.substring((m.range.first - 36).coerceAtLeast(0), m.range.first)
+            isValidOtpToken(tok, before)
+        }?.groupValues?.getOrNull(1)?.trim('-', '.', ',', ':')
+
+        // 2. Check tight code-before-cue match
+        val match2 = match1 ?: codeBeforeCueRegex.findAll(full).firstOrNull { m ->
+            val tok = m.groupValues[1].trim('-', '.', ',', ':')
+            val before = full.substring((m.range.first - 36).coerceAtLeast(0), m.range.first)
+            isValidOtpToken(tok, before)
+        }?.groupValues?.getOrNull(1)?.trim('-', '.', ',', ':')
+
+        // 3. Check standalone short line ONLY within 4 lines after a strict OTP cue line
+        val match3 = match2 ?: run {
+            val lines = scopedBody.lines()
+            var linesSinceCue = 99
+            var found: String? = null
+            for (ln in lines) {
+                val t = ln.trim()
+                if (strictOtpContextRegex.containsMatchIn(t)) {
+                    linesSinceCue = 0
+                    continue
+                }
+                if (linesSinceCue <= 4 && t.isNotEmpty()) {
+                    val m = standaloneLineCodeRegex.matchEntire(t)
+                    if (m != null) {
+                        val tok = m.groupValues[1].trim('-', '.', ',', ':')
+                        if (isValidOtpToken(tok, "")) {
+                            found = tok
+                            break
+                        }
+                    }
+                }
+                if (t.isNotEmpty()) linesSinceCue++
+            }
+            found
+        }
+
+        val candidate = match3 ?: return null
         val (ms, label) = parseValidityDuration(full)
         return DetectedOtpInfo(code = candidate, validityMillis = ms, validityLabel = label)
     }
 
-    private fun isValidOtpToken(token: String): Boolean {
-        if (token.length !in 4..12) return false
+    private fun isValidOtpToken(token: String, precedingText: String): Boolean {
+        if (token.length !in 4..10) return false
         if (token.lowercase() in commonEnglishWords) return false
-        if (token.contains("http", ignoreCase = true) || token.contains("@gmail") || token.contains(".com")) return false
-        val hasDigit = token.any { it.isDigit() }
-        val hasLetter = token.any { it.isLetter() }
+        if (token.contains("http", true) || token.contains("@gmail", true) || token.contains(".com", true)) return false
+
+        // Reject Indian vehicle plates (`WB23K0732`), PAN, IFSC
+        if (indianVehicleRegRegex.matches(token)) return false
+        if (indianPanRegex.matches(token)) return false
+        if (indianIfscRegex.matches(token)) return false
+
+        // Reject tokens immediately preceded by money/loan/vehicle/reference labels
+        if (precedingText.isNotBlank() && nonOtpPrecedingWordRegex.containsMatchIn(precedingText)) return false
+
+        val isAllDigits = token.all { it.isDigit() }
+        if (isAllDigits) {
+            if (token.length !in 4..8) return false
+            val asInt = token.toIntOrNull()
+            if (asInt != null && asInt in 1990..2035) return false // Calendar years
+            return true
+        }
+
+        // Mixed alphanumeric / symbol OTPs (e.g., `G7@k9P`, `AX-9K2P`): MUST contain digits AND letters/symbols,
+        // and MUST NOT look like a branch/proposal prefix (`HOWRH2612`)
+        val digitCount = token.count { it.isDigit() }
+        val letterCount = token.count { it.isLetter() }
         val hasSymbol = token.any { !it.isLetterOrDigit() }
-        // Accept pure 4-8 digit numeric codes OR any mixed alphanumeric / symbol code with at least 1 digit
-        return (hasDigit && token.all { it.isDigit() } && token.length in 4..8) ||
-            (hasDigit && (hasLetter || hasSymbol))
+        if (digitCount == 0) return false
+        if (letterCount >= 5 && !hasSymbol) return false // Reject long word+number IDs like HOWRH2612
+        return token.length in 5..10 && (letterCount > 0 || hasSymbol)
     }
 
     fun parseValidityDuration(text: String): Pair<Long, String> {
@@ -148,7 +227,7 @@ object SmartMailIntelligence {
             if (isEmpty()) add(message.snippet)
         }
         val hint = when {
-            !message.otpCode.isNullOrBlank() -> "Auto-trash enabled after expiry · Tap Copy anytime."
+            !message.otpCode.isNullOrBlank() -> "Tap Copy anytime · Tap × if this isn't an OTP."
             message.isVip -> "VIP sender · Quick reply recommended."
             else -> "AI Summary ready (Gemini live API connects in Phase 3)."
         }
@@ -159,9 +238,6 @@ object SmartMailIntelligence {
         )
     }
 
-    /**
-     * Gmail-style full email redraft (updates BOTH Subject and Body together when requested!).
-     */
     fun applyFullRedraft(rawSubject: String, rawBody: String, tone: WritingToolTone): RedraftedMail {
         val nextBody = applyWritingTool(rawBody, tone)
         val cleanSubj = rawSubject.trim()

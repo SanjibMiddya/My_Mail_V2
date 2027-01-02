@@ -673,8 +673,17 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
             delay(3000L)
             val now = System.currentTimeMillis()
             val expired = messages.filter { m ->
+                val isReplyOrFwd = m.subject.trimStart().startsWith("re:", true) ||
+                    m.subject.trimStart().startsWith("fw:", true) ||
+                    m.subject.trimStart().startsWith("fwd:", true)
+                val ageMs = (now - m.receivedAtMillis).coerceAtLeast(0L)
                 m.folderName == "Inbox" &&
                     !m.otpCode.isNullOrBlank() &&
+                    !m.hasAttachments &&
+                    !m.isVip &&
+                    !m.isFlagged &&
+                    !isReplyOrFwd &&
+                    ageMs < 24 * 3_600_000L &&
                     (m.otpExpiresAtMillis ?: (m.receivedAtMillis + 3_600_000L)) <= now
             }
             if (expired.isNotEmpty()) {
@@ -1758,6 +1767,22 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                                         title = "Copied Code $code",
                                                                         icon = { SfIcon("doc.on.doc", null, tint = colors.accent) }
                                                                     )
+                                                                },
+                                                                onDismissFalseOtp = { mailId ->
+                                                                    messages = messages.map { m ->
+                                                                        if (m.id == mailId) {
+                                                                            m.copy(
+                                                                                otpCode = null,
+                                                                                otpExpiresAtMillis = null,
+                                                                                liveUpdateKind = null,
+                                                                                liveUpdateBadgeText = null,
+                                                                                contextualActionTitle = null,
+                                                                                contextualActionSubtitle = null,
+                                                                                prioritySummary = null
+                                                                            )
+                                                                        } else m
+                                                                    }
+                                                                    toastHost.show("OTP Tag Removed", icon = { SfIcon("checkmark.circle.fill", null, tint = Color(0xFF34C759)) })
                                                                 },
                                                                 onPinLiveUpdate = { m -> startSmartLiveUpdate(m) },
                                                                 onPreviewAttachment = { fileName, sz ->

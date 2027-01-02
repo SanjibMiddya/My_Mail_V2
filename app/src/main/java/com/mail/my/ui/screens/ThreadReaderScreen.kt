@@ -1,26 +1,35 @@
 package com.mail.my.ui.screens
 
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.graphics.Typeface
+import android.net.Uri
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.StrikethroughSpan
+import android.text.style.StyleSpan
+import android.text.style.URLSpan
+import android.text.style.UnderlineSpan
+import android.util.Base64
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,10 +39,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.HorizontalDivider
@@ -50,22 +62,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
-import android.content.Intent
-import android.net.Uri
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import com.mail.my.data.model.MailAttachmentMeta
-import io.github.neoruaa.glasmio.ui.GlasmioActivityIndicator
+import androidx.compose.ui.unit.sp
+import androidx.core.text.HtmlCompat
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.mail.my.data.ai.SmartMailIntelligence
+import com.mail.my.data.model.MailAttachmentMeta
 import com.mail.my.data.model.MailItem
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.IosTypography
@@ -75,6 +90,7 @@ import io.github.neoruaa.glasmio.scaffold.GlasmioPageBody
 import io.github.neoruaa.glasmio.scaffold.GlasmioTitleMode
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioFlingBehavior
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioTitleTransitionState
+import io.github.neoruaa.glasmio.ui.GlasmioActivityIndicator
 
 @Composable
 fun ThreadReaderScreen(
@@ -89,6 +105,7 @@ fun ThreadReaderScreen(
     onAvatarClick: (MailItem) -> Unit,
     onUnsubscribe: () -> Unit,
     onCopyOtp: (String) -> Unit,
+    onDismissFalseOtp: (String) -> Unit = {},
     onPinLiveUpdate: (MailItem) -> Unit,
     onPreviewAttachment: (name: String, sizeLabel: String) -> Unit,
     onDownloadRealAttachment: (MailItem, MailAttachmentMeta) -> Unit = { _, _ -> },
@@ -122,6 +139,7 @@ fun ThreadReaderScreen(
             onAvatarClick = onAvatarClick,
             onUnsubscribe = onUnsubscribe,
             onCopyOtp = onCopyOtp,
+            onDismissFalseOtp = onDismissFalseOtp,
             onPinLiveUpdate = onPinLiveUpdate,
             onPreviewAttachment = onPreviewAttachment,
             onDownloadRealAttachment = onDownloadRealAttachment,
@@ -142,6 +160,7 @@ private fun ThreadReaderBody(
     onAvatarClick: (MailItem) -> Unit,
     onUnsubscribe: () -> Unit,
     onCopyOtp: (String) -> Unit,
+    onDismissFalseOtp: (String) -> Unit,
     onPinLiveUpdate: (MailItem) -> Unit,
     onPreviewAttachment: (name: String, sizeLabel: String) -> Unit,
     onDownloadRealAttachment: (MailItem, MailAttachmentMeta) -> Unit,
@@ -226,7 +245,7 @@ private fun ThreadReaderBody(
                 }
             }
 
-            // Smart OTP / Delivery / Ticket / Bank Debit-Credit / Refund Live Update Card!
+            // Smart OTP / Delivery / Ticket / Bank Debit-Credit / Refund Live Update Card (with × "Not an OTP" dismiss!)
             if (!message.otpCode.isNullOrBlank()) {
                 item(key = "otp_live_card") {
                     Column(
@@ -242,7 +261,16 @@ private fun ThreadReaderBody(
                             SfIcon("key.fill", null, size = 20.dp, tint = colors.accent)
                             Column(Modifier.weight(1f)) {
                                 Text("Verification Code · ${message.otpCode}", style = IosTypography.headline, fontWeight = FontWeight.Bold, color = colors.content)
-                                Text(message.contextualActionSubtitle ?: "Auto-trashes after expiry · Copy or Pin Live Update", style = IosTypography.caption1, color = colors.secondaryContent)
+                                Text(message.contextualActionSubtitle ?: "Tap Copy or Pin Live Update", style = IosTypography.caption1, color = colors.secondaryContent)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onDismissFalseOtp(message.id) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                SfIcon("xmark", "Not an OTP", size = 13.dp, tint = colors.secondaryContent)
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -310,7 +338,7 @@ private fun ThreadReaderBody(
                 }
             }
 
-            // AI Mail Summary Card inside Reader (Feature #11)
+            // AI Mail Summary Card inside Reader
             item(key = "reader_ai_summary") {
                 val shape = ContinuousRoundedRectangle(16.dp)
                 val bg = if (colors.isDark) Color(0xFF151824) else Color(0xFFF3F6FC)
@@ -357,26 +385,26 @@ private fun ThreadReaderBody(
                         )
                     ) {
                         SelectionContainer {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            aiSummary.bullets.forEach { b ->
-                                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("•", style = IosTypography.footnote, fontWeight = FontWeight.Bold, color = Color(0xFFBF5AF2))
-                                    Text(b, style = IosTypography.footnote, color = colors.content)
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                aiSummary.bullets.forEach { b ->
+                                    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("•", style = IosTypography.footnote, fontWeight = FontWeight.Bold, color = Color(0xFFBF5AF2))
+                                        Text(b, style = IosTypography.footnote, color = colors.content)
+                                    }
+                                }
+                                if (!aiSummary.actionHint.isNullOrBlank()) {
+                                    Text(aiSummary.actionHint, style = IosTypography.caption1, color = colors.secondaryContent, modifier = Modifier.padding(top = 3.dp))
                                 }
                             }
-                            if (!aiSummary.actionHint.isNullOrBlank()) {
-                                Text(aiSummary.actionHint, style = IosTypography.caption1, color = colors.secondaryContent, modifier = Modifier.padding(top = 3.dp))
-                            }
-                        }
                         }
                     }
                 }
             }
 
-            // Sender Header -> Tap Avatar or Sender Row opens full iOS Contact Poster Sheet (`4237.webp` — Feature #10!)
+            // Sender Header -> Tap Avatar or Sender Row opens full iOS Contact Poster Sheet
             item(key = "reader_subject") {
                 Column(
                     modifier = Modifier
@@ -431,6 +459,7 @@ private fun ThreadReaderBody(
                 HorizontalDivider(Modifier.padding(horizontal = 18.dp), thickness = 0.5.dp, color = colors.separator)
             }
 
+            // Real Multi-Attachments Strip (Download on tap -> 3D Quick Look!)
             val realAtts = message.attachments
             if (realAtts.isNotEmpty()) {
                 item(key = "reader_attachments_multi") {
@@ -500,200 +529,438 @@ private fun ThreadReaderBody(
                 }
             }
 
+            // 100% PURE JETPACK COMPOSE RICH EMAIL RENDERER
+            // (ZERO WebView inside GraphicsLayer -> ZERO crash + 120Hz scrolling + Glasmio Liquid Glass Copy!)
             item(key = "reader_body") {
-                val htmlContent = message.htmlBody
-                if (!htmlContent.isNullOrBlank()) {
-                    var forceLightCanvas by remember(message.id) { mutableStateOf(false) }
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        if (colors.isDark) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 18.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.End
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(colors.systemGray5)
-                                        .clickable { forceLightCanvas = !forceLightCanvas }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    SfIcon(
-                                        systemName = if (forceLightCanvas) "moon" else "sun.max",
-                                        contentDescription = null,
-                                        size = 12.dp,
-                                        tint = colors.accent
-                                    )
-                                    Text(
-                                        text = if (forceLightCanvas) "Dark Background" else "Original Light View",
-                                        style = IosTypography.caption2,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = colors.accent
-                                    )
-                                }
-                            }
-                        }
-                        RichHtmlMailBody(
-                            html = htmlContent,
-                            darkTheme = colors.isDark && !forceLightCanvas,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = if (colors.isDark && forceLightCanvas) 12.dp else 6.dp, vertical = 4.dp)
-                        )
-                    }
-                } else {
-                    SelectionContainer {
-                        Text(
-                            text = message.body,
-                            style = IosTypography.body,
-                            color = colors.content,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp)
-                        )
-                    }
-                }
+                NativeRichMailRenderer(
+                    htmlBody = message.htmlBody,
+                    plainBody = message.body,
+                    messageKey = message.id,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp)
+                )
                 Spacer(Modifier.height(28.dp))
             }
         }
     }
 }
 
-/**
- * Apple Mail-grade responsive HTML Email WebView inside `ThreadReaderScreen`:
- *  - Auto-sizes to exact content height (ZERO clipped emails, ZERO blank voids!).
- *  - Smart AMOLED dark-mode CSS adaptation with 1-tap Original Light View toggle.
- *  - Opens links externally in browser / dialer; zero JS execution from untrusted mail HTML.
- */
+// =============================================================================
+// 100% Native Jetpack Compose Rich HTML / Table / Inline-Image / Quoted-Thread Renderer
+// =============================================================================
+
+private sealed interface MailRenderBlock {
+    data class RichText(val text: AnnotatedString) : MailRenderBlock
+    data class HtmlTable(val rows: List<List<String>>, val hasHeader: Boolean) : MailRenderBlock
+    data class InlineImage(val bitmap: ImageBitmap) : MailRenderBlock
+}
+
 @Composable
-private fun RichHtmlMailBody(
-    html: String,
-    darkTheme: Boolean,
+private fun NativeRichMailRenderer(
+    htmlBody: String?,
+    plainBody: String,
+    messageKey: String,
     modifier: Modifier = Modifier
 ) {
+    val colors = GlasmioTheme.colors
     val context = LocalContext.current
-    var measuredHeightDp by remember(html, darkTheme) { mutableStateOf(220.dp) }
+    var showQuoted by remember(messageKey) { mutableStateOf(false) }
 
-    val styledDocument = remember(html, darkTheme) {
-        val bgHex = if (darkTheme) "#000000" else "#FFFFFF"
-        val fgHex = if (darkTheme) "#F2F2F7" else "#1C1C1E"
-        val linkHex = if (darkTheme) "#0A84FF" else "#007AFF"
-        val borderHex = if (darkTheme) "rgba(255,255,255,0.16)" else "rgba(0,0,0,0.12)"
-        val darkOverrides = if (darkTheme) {
-            """
-            html, body { background-color: $bgHex !important; color: $fgHex !important; }
-            body * {
-                background-color: transparent !important;
-                color: $fgHex !important;
-                border-color: $borderHex !important;
-            }
-            a, a * { color: $linkHex !important; }
-            blockquote { border-left: 3px solid $linkHex !important; padding-left: 10px !important; opacity: 0.85; }
-            """
-        } else {
-            """
-            html, body { background-color: #FFFFFF !important; color: #1C1C1E !important; }
-            a { color: #007AFF !important; }
-            """
-        }
-
-        """
-        <!DOCTYPE html>
-        <html>
-        <head>
-            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-            <style>
-                * { box-sizing: border-box; max-width: 100% !important; }
-                html, body {
-                    margin: 0;
-                    padding: 10px 12px 16px 12px;
-                    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', Roboto, sans-serif;
-                    font-size: 15.5px;
-                    line-height: 1.5;
-                    word-wrap: break-word;
-                    overflow-wrap: anywhere;
-                }
-                img { max-width: 100% !important; height: auto !important; border-radius: 8px; }
-                table { border-collapse: collapse; width: auto !important; max-width: 100% !important; display: block; overflow-x: auto; }
-                td, th { padding: 6px 8px; vertical-align: top; }
-                pre, code { white-space: pre-wrap; word-break: break-word; font-size: 13px; }
-                hr { border: none; border-top: 1px solid $borderHex; margin: 12px 0; }
-                $darkOverrides
-            </style>
-        </head>
-        <body>$html</body>
-        </html>
-        """.trimIndent()
-    }
-
-    val containerShape = ContinuousRoundedRectangle(16.dp)
-    Box(
-        modifier = modifier
-            .then(
-                if (!darkTheme) {
-                    Modifier.clip(containerShape).background(Color.White)
-                } else Modifier
-            )
-    ) {
-        AndroidView(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = measuredHeightDp),
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    setBackgroundColor(if (darkTheme) android.graphics.Color.TRANSPARENT else android.graphics.Color.WHITE)
-                    isVerticalScrollBarEnabled = false
-                    isHorizontalScrollBarEnabled = true
-                    isNestedScrollingEnabled = false
-                    settings.apply {
-                        javaScriptEnabled = true
-                        domStorageEnabled = false
-                        allowFileAccess = false
-                        allowContentAccess = false
-                        loadsImagesAutomatically = true
-                        blockNetworkImage = false
-                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                        loadWithOverviewMode = true
-                        useWideViewPort = false
-                        setSupportZoom(false)
-                        builtInZoomControls = false
-                        displayZoomControls = false
-                        textZoom = 100
-                    }
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                            val uri = request?.url ?: return false
-                            val scheme = uri.scheme?.lowercase() ?: return false
-                            if (scheme in setOf("http", "https", "mailto", "tel")) {
-                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
-                                return true
-                            }
-                            return false
-                        }
-
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            super.onPageFinished(view, url)
-                            view?.evaluateJavascript(
-                                "(function(){ return Math.max(document.body.scrollHeight, document.documentElement.scrollHeight); })()"
-                            ) { raw ->
-                                val cssPx = raw?.trim('"')?.toFloatOrNull()
-                                if (cssPx != null && cssPx > 40f) {
-                                    measuredHeightDp = (cssPx + 24f).coerceIn(140f, 9000f).dp
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            update = { webView ->
-                webView.setBackgroundColor(if (darkTheme) android.graphics.Color.TRANSPARENT else android.graphics.Color.WHITE)
-                val tagKey = "${html.hashCode()}_$darkTheme"
-                if (webView.tag != tagKey) {
-                    webView.tag = tagKey
-                    webView.loadDataWithBaseURL("https://localhost/", styledDocument, "text/html", "UTF-8", null)
+    val parsed = remember(htmlBody, plainBody, colors.isDark, colors.accent) {
+        parseEmailIntoBlocks(
+            htmlBody = htmlBody,
+            plainBody = plainBody,
+            linkColor = colors.accent,
+            isDark = colors.isDark,
+            onOpenUrl = { url ->
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 }
             }
         )
     }
+
+    SelectionContainer {
+        Column(
+            modifier = modifier,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            parsed.primaryBlocks.forEach { block ->
+                RenderSingleMailBlock(block)
+            }
+
+            if (parsed.quotedBlocks.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(colors.systemGray5)
+                        .clickable { showQuoted = !showQuoted }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        SfIcon(
+                            systemName = if (showQuoted) "chevron.up" else "ellipsis",
+                            contentDescription = null,
+                            size = 13.dp,
+                            tint = colors.secondaryContent
+                        )
+                        Text(
+                            text = if (showQuoted) "Hide quoted messages" else "Show quoted messages",
+                            style = IosTypography.caption1,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.secondaryContent
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = showQuoted,
+                    enter = fadeIn(tween(180)) + expandVertically(),
+                    exit = fadeOut(tween(120)) + shrinkVertically()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(ContinuousRoundedRectangle(14.dp))
+                            .background(colors.systemGray5.copy(alpha = if (colors.isDark) 0.45f else 0.55f))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        parsed.quotedBlocks.forEach { block ->
+                            RenderSingleMailBlock(block, muted = true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RenderSingleMailBlock(
+    block: MailRenderBlock,
+    muted: Boolean = false
+) {
+    val colors = GlasmioTheme.colors
+    when (block) {
+        is MailRenderBlock.RichText -> {
+            Text(
+                text = block.text,
+                style = IosTypography.body.copy(lineHeight = 23.sp),
+                color = if (muted) colors.secondaryContent else colors.content,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        is MailRenderBlock.HtmlTable -> {
+            val shape = ContinuousRoundedRectangle(14.dp)
+            val headerBg = if (colors.isDark) Color(0xFF1E222D) else Color(0xFFF2F4F8)
+            val stripeBg = if (colors.isDark) Color(0xFF111318) else Color(0xFFFAFAFC)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .border(0.75.dp, colors.separator, shape)
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                block.rows.forEachIndexed { rIdx, rowCells ->
+                    val isHeaderRow = rIdx == 0 && block.hasHeader
+                    val rowBg = when {
+                        isHeaderRow -> headerBg
+                        rIdx % 2 == 1 -> stripeBg
+                        else -> Color.Transparent
+                    }
+                    if (rIdx > 0) {
+                        HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
+                    }
+                    Row(
+                        modifier = Modifier.background(rowBg).padding(vertical = 8.dp, horizontal = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        rowCells.forEach { cell ->
+                            Text(
+                                text = cell,
+                                style = if (isHeaderRow) IosTypography.footnote else IosTypography.subheadline,
+                                fontWeight = if (isHeaderRow) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (muted) colors.secondaryContent else colors.content,
+                                modifier = Modifier.widthIn(min = 76.dp, max = 220.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        is MailRenderBlock.InlineImage -> {
+            Image(
+                bitmap = block.bitmap,
+                contentDescription = "Inline image",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+                    .clip(ContinuousRoundedRectangle(12.dp))
+            )
+        }
+    }
+}
+
+private data class ParsedMailBlocks(
+    val primaryBlocks: List<MailRenderBlock>,
+    val quotedBlocks: List<MailRenderBlock>
+)
+
+private val quoteSplitRegex = Regex(
+    """(?im)^(?:-----\s*Original Message\s*-----|From:\s+.+\n(?:Sent|Date):\s+.+|On\s+.{8,80}\s+wrote:\s*$)"""
+)
+
+private fun parseEmailIntoBlocks(
+    htmlBody: String?,
+    plainBody: String,
+    linkColor: Color,
+    isDark: Boolean,
+    onOpenUrl: (String) -> Unit
+): ParsedMailBlocks {
+    if (htmlBody.isNullOrBlank()) {
+        val m = quoteSplitRegex.find(plainBody)
+        return if (m != null && m.range.first > 12) {
+            val mainText = plainBody.substring(0, m.range.first).trim()
+            val quotedText = plainBody.substring(m.range.first).trim()
+            ParsedMailBlocks(
+                primaryBlocks = listOf(MailRenderBlock.RichText(linkifyPlainText(mainText, linkColor, onOpenUrl))),
+                quotedBlocks = listOf(MailRenderBlock.RichText(linkifyPlainText(quotedText, linkColor, onOpenUrl)))
+            )
+        } else {
+            ParsedMailBlocks(
+                primaryBlocks = listOf(MailRenderBlock.RichText(linkifyPlainText(plainBody, linkColor, onOpenUrl))),
+                quotedBlocks = emptyList()
+            )
+        }
+    }
+
+    // Strip head/style/script/comments cleanly first
+    val cleanedHtml = htmlBody
+        .replace(Regex("<head[\\s\\S]*?</head>", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("<!--[\\s\\S]*?-->"), "")
+        .trim()
+
+    // Extract inline base64 images & structured data tables without breaking text order!
+    val tokenRegex = Regex(
+        """(<table\b[^>]*>[\s\S]*?</table>|<img\b[^>]*src\s*=\s*["'](data:image/[^"']+)["'][^>]*>)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    val allBlocks = mutableListOf<MailRenderBlock>()
+    var cursor = 0
+    for (match in tokenRegex.findAll(cleanedHtml)) {
+        val before = cleanedHtml.substring(cursor, match.range.first)
+        addHtmlTextBlock(before, linkColor, isDark, onOpenUrl, allBlocks)
+
+        val matchedStr = match.value
+        if (matchedStr.startsWith("<table", ignoreCase = true)) {
+            val tbl = extractHtmlTable(matchedStr)
+            if (tbl != null) {
+                allBlocks += tbl
+            } else {
+                // Layout-only single-column table -> render its inner HTML cleanly as formatted text!
+                addHtmlTextBlock(matchedStr, linkColor, isDark, onOpenUrl, allBlocks)
+            }
+        } else {
+            val dataUri = match.groupValues.getOrNull(2).orEmpty()
+            decodeDataUriImage(dataUri)?.let { bmp ->
+                allBlocks += MailRenderBlock.InlineImage(bmp)
+            }
+        }
+        cursor = match.range.last + 1
+    }
+    if (cursor < cleanedHtml.length) {
+        addHtmlTextBlock(cleanedHtml.substring(cursor), linkColor, isDark, onOpenUrl, allBlocks)
+    }
+
+    if (allBlocks.isEmpty()) {
+        return ParsedMailBlocks(
+            primaryBlocks = listOf(MailRenderBlock.RichText(linkifyPlainText(plainBody, linkColor, onOpenUrl))),
+            quotedBlocks = emptyList()
+        )
+    }
+
+    // Smartly split quoted reply chain (`From: ... Sent: ...` / `Original Message`) into collapsible section!
+    val primary = mutableListOf<MailRenderBlock>()
+    val quoted = mutableListOf<MailRenderBlock>()
+    var inQuoted = false
+
+    for (blk in allBlocks) {
+        if (inQuoted) {
+            quoted += blk
+            continue
+        }
+        if (blk is MailRenderBlock.RichText) {
+            val raw = blk.text.text
+            val qMatch = quoteSplitRegex.find(raw)
+            if (qMatch != null && (primary.isNotEmpty() || qMatch.range.first > 10)) {
+                val headPart = raw.substring(0, qMatch.range.first).trim()
+                val tailPart = raw.substring(qMatch.range.first).trim()
+                if (headPart.isNotEmpty()) {
+                    primary += MailRenderBlock.RichText(blk.text.subSequence(0, qMatch.range.first))
+                }
+                if (tailPart.isNotEmpty()) {
+                    quoted += MailRenderBlock.RichText(linkifyPlainText(tailPart, linkColor, onOpenUrl))
+                }
+                inQuoted = true
+                continue
+            }
+        }
+        primary += blk
+    }
+
+    return ParsedMailBlocks(
+        primaryBlocks = primary.ifEmpty { allBlocks },
+        quotedBlocks = if (primary.isEmpty()) emptyList() else quoted
+    )
+}
+
+private fun addHtmlTextBlock(
+    htmlFragment: String,
+    linkColor: Color,
+    isDark: Boolean,
+    onOpenUrl: (String) -> Unit,
+    out: MutableList<MailRenderBlock>
+) {
+    if (htmlFragment.isBlank()) return
+    val spanned = runCatching {
+        HtmlCompat.fromHtml(htmlFragment, HtmlCompat.FROM_HTML_MODE_COMPACT)
+    }.getOrNull() ?: return
+    val cleanStr = spanned.toString().replace('\uFFFC', ' ').trim()
+    if (cleanStr.isBlank()) return
+    val annotated = spannedToAnnotatedString(spanned, linkColor, isDark, onOpenUrl)
+    if (annotated.text.isNotBlank()) {
+        out += MailRenderBlock.RichText(annotated)
+    }
+}
+
+private fun spannedToAnnotatedString(
+    spanned: Spanned,
+    linkColor: Color,
+    isDark: Boolean,
+    onOpenUrl: (String) -> Unit
+): AnnotatedString {
+    val raw = spanned.toString().replace('\uFFFC', ' ')
+    val startTrim = raw.indexOfFirst { !it.isWhitespace() }.takeIf { it >= 0 } ?: return AnnotatedString("")
+    val endTrim = raw.indexOfLast { !it.isWhitespace() }.takeIf { it >= startTrim }?.plus(1) ?: return AnnotatedString("")
+    val trimmedText = raw.substring(startTrim, endTrim)
+
+    return buildAnnotatedString {
+        append(trimmedText)
+        val spans = spanned.getSpans(startTrim, endTrim, Any::class.java)
+        for (span in spans) {
+            val s = (spanned.getSpanStart(span) - startTrim).coerceIn(0, trimmedText.length)
+            val e = (spanned.getSpanEnd(span) - startTrim).coerceIn(s, trimmedText.length)
+            if (s >= e) continue
+            when (span) {
+                is StyleSpan -> when (span.style) {
+                    Typeface.BOLD -> addStyle(SpanStyle(fontWeight = FontWeight.Bold), s, e)
+                    Typeface.ITALIC -> addStyle(SpanStyle(fontStyle = FontStyle.Italic), s, e)
+                    Typeface.BOLD_ITALIC -> addStyle(SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic), s, e)
+                }
+                is UnderlineSpan -> addStyle(SpanStyle(textDecoration = TextDecoration.Underline), s, e)
+                is StrikethroughSpan -> addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), s, e)
+                is RelativeSizeSpan -> {
+                    val mult = span.sizeChange.coerceIn(0.85f, 1.45f)
+                    addStyle(SpanStyle(fontSize = (16f * mult).sp), s, e)
+                }
+                is URLSpan -> {
+                    val url = span.url.orEmpty()
+                    if (url.isNotBlank()) {
+                        addLink(
+                            LinkAnnotation.Url(
+                                url = url,
+                                styles = TextLinkStyles(
+                                    style = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)
+                                ),
+                                linkInteractionListener = { onOpenUrl(url) }
+                            ),
+                            s,
+                            e
+                        )
+                    }
+                }
+                is ForegroundColorSpan -> {
+                    val c = Color(span.foregroundColor)
+                    // Avoid unreadable black-on-black or white-on-white inline colors!
+                    val lum = 0.299f * c.red + 0.587f * c.green + 0.114f * c.blue
+                    val readable = if (isDark) lum > 0.35f else lum < 0.72f
+                    if (readable) addStyle(SpanStyle(color = c), s, e)
+                }
+            }
+        }
+    }
+}
+
+private fun linkifyPlainText(
+    text: String,
+    linkColor: Color,
+    onOpenUrl: (String) -> Unit
+): AnnotatedString {
+    val clean = text.replace(Regex("\\n{3,}"), "\n\n").trim()
+    val urlRe = Regex("""https?://[^\s<>)\]]+""", RegexOption.IGNORE_CASE)
+    return buildAnnotatedString {
+        append(clean)
+        for (m in urlRe.findAll(clean)) {
+            val url = m.value.trimEnd('.', ',', ';')
+            addLink(
+                LinkAnnotation.Url(
+                    url = url,
+                    styles = TextLinkStyles(style = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)),
+                    linkInteractionListener = { onOpenUrl(url) }
+                ),
+                m.range.first,
+                (m.range.first + url.length).coerceAtMost(clean.length)
+            )
+        }
+    }
+}
+
+private fun extractHtmlTable(tableHtml: String): MailRenderBlock.HtmlTable? {
+    // Reject nested layout tables (they should render as normal flow text!)
+    if (tableHtml.indexOf("<table", startIndex = 6, ignoreCase = true) >= 0) return null
+
+    val rowRegex = Regex("""<tr\b[^>]*>([\s\S]*?)</tr>""", RegexOption.IGNORE_CASE)
+    val cellRegex = Regex("""<(t[hd])\b[^>]*>([\s\S]*?)</t[hd]>""", RegexOption.IGNORE_CASE)
+
+    val rows = mutableListOf<List<String>>()
+    var hasTh = false
+    for (rm in rowRegex.findAll(tableHtml)) {
+        val cells = mutableListOf<String>()
+        for (cm in cellRegex.findAll(rm.groupValues[1])) {
+            if (cm.groupValues[1].equals("th", true)) hasTh = true
+            val cellText = HtmlCompat.fromHtml(cm.groupValues[2], HtmlCompat.FROM_HTML_MODE_COMPACT)
+                .toString()
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            cells += cellText
+        }
+        if (cells.any { it.isNotBlank() }) rows += cells
+    }
+
+    // Only render as a bordered grid table if it actually has >= 2 columns & >= 2 rows (real data table!)
+    val maxCols = rows.maxOfOrNull { it.size } ?: 0
+    if (rows.size < 2 || maxCols < 2 || maxCols > 10) return null
+    return MailRenderBlock.HtmlTable(rows = rows.take(40), hasHeader = hasTh || rows.size >= 2)
+}
+
+private fun decodeDataUriImage(dataUri: String): ImageBitmap? {
+    val b64 = dataUri.substringAfter("base64,", "").trim()
+    if (b64.isBlank()) return null
+    return runCatching {
+        val bytes = Base64.decode(b64, Base64.DEFAULT)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+        val sample = (maxDim / 1080).coerceAtLeast(1)
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+    }.getOrNull()
 }

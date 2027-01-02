@@ -1166,7 +1166,7 @@ object ImapSmtpMailEngine {
         val isFlagged = upperFlags.contains("\\FLAGGED")
         val isVip = senderEmail.lowercase() in vipEmails
 
-        val otpInfo = SmartMailIntelligence.detectOtp(subject, finalBody)
+        val otpInfo = SmartMailIntelligence.detectOtp(subject, finalBody, hasAttachments = attachments.isNotEmpty())
         val eventMeta = detectSmartEvent(subject, finalBody, otpInfo?.code)
         val category = classifyCategory(subject, finalBody, senderEmail, isMailingList, eventMeta.first)
         val colorIdx = abs(senderEmail.lowercase().hashCode()) % avatarPalette.size

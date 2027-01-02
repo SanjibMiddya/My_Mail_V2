@@ -38,7 +38,7 @@ object MailLocalStore {
     private const val KEY_VIPS_JSON = "vips_json"
     private const val KEY_LIVE_PREFS_JSON = "live_prefs_json"
     private const val KEY_PWD_PREFIX = "enc_pwd_"
-    private const val MESSAGES_FILE = "cached_messages_v3.json"
+    private const val MESSAGES_FILE = "cached_messages_v4.json"
     private const val CRASH_FILE = "last_crash_v2.txt"
 
     private fun prefs(context: Context) =
@@ -77,7 +77,7 @@ object MailLocalStore {
                 deliveryEnabled = o.optBoolean("delivery", true),
                 ticketEnabled = o.optBoolean("ticket", true),
                 financeEnabled = o.optBoolean("finance", true),
-                autoTrashExpiredOtp = o.optBoolean("autoTrashOtp", true)
+                autoTrashExpiredOtp = o.optBoolean("autoTrashOtp", false)
             )
         }.getOrDefault(LiveUpdatePreferences())
     }

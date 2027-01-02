@@ -31,7 +31,7 @@ data class LiveUpdatePreferences(
     val deliveryEnabled: Boolean = true,
     val ticketEnabled: Boolean = true,
     val financeEnabled: Boolean = true,
-    val autoTrashExpiredOtp: Boolean = true
+    val autoTrashExpiredOtp: Boolean = false
 )
 
 enum class MailCategory(
