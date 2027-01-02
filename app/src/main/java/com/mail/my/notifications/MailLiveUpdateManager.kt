@@ -16,23 +16,23 @@ import androidx.core.content.ContextCompat
 import com.mail.my.MainActivity
 import com.mail.my.R
 import com.mail.my.data.model.LiveUpdateKind
+import com.mail.my.data.model.MailItem
+import kotlin.math.abs
 
 /**
- * Full Android 16 (API 36+) Live Updates Suite for My Mail v2:
- *  - Crisp monochrome `R.drawable.ic_stat_mymail` status-bar pill + app `largeIcon` on expanded card.
- *  - Native SystemUI chronometer countdown (`setUsesChronometer + setChronometerCountDown + setWhen`) ->
- *    NEVER freezes in background!
- *  - Supports:
- *      1. OTP / 2FA Verification Codes (any digits/letters/symbols + one-tap Copy button!)
- *      2. Delivery & Order Tracking (segmented `ProgressStyle` bar)
- *      3. Flight / Train Ticket Confirmations (PNR & route pill)
- *      4. Bank Debit / Credit & Refund Alerts (2-min auto-dismiss smart pill)
- *      5. Undo Send 8s Countdown & Document Save Progress
+ * Complete Notifications + Android 16 (API 36+) Live Updates Suite for My Mail v2:
+ *  1. Standard `New Mail` Notifications (`mymail_new_mail_v1`, high priority, sound + vibration, Mark Read action!)
+ *  2. Sleek Android 16 Live Updates (`mymail_live_updates_v2`) — ZERO oversized right-side launcher logo (`9382.jpg` fixed!)
+ *     Supports OTP (with Copy), Delivery, Ticket, Bank Debit/Credit, Refund, Undo Send & Document Save!
  */
 object MailLiveUpdateManager {
     private const val TAG = "MyMailLiveUpdate"
     private const val CHANNEL_ID = "mymail_live_updates_v2"
     private const val CHANNEL_NAME = "Mail Live Updates"
+
+    private const val CHANNEL_NEW_MAIL_ID = "mymail_new_mail_v1"
+    private const val CHANNEL_NEW_MAIL_NAME = "New Mail Alerts"
+    private const val GROUP_NEW_MAIL = "com.mail.my.NEW_MAIL_GROUP"
 
     const val NOTIF_ID_OTP = 2601
     const val NOTIF_ID_UNDO_SEND = 2602
@@ -40,10 +40,12 @@ object MailLiveUpdateManager {
     const val NOTIF_ID_DELIVERY = 2604
     const val NOTIF_ID_TICKET = 2605
     const val NOTIF_ID_FINANCE = 2606
+    const val NOTIF_ID_MAIL_SUMMARY = 2700
 
     @Volatile var onOtpCopied: ((String) -> Unit)? = null
     @Volatile var onUndoSendFromNotification: (() -> Unit)? = null
     @Volatile var onCancelTransfer: (() -> Unit)? = null
+    @Volatile var onMarkReadFromNotification: ((String) -> Unit)? = null
 
     fun hasNotificationPermission(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -54,7 +56,7 @@ object MailLiveUpdateManager {
         } else true
     }
 
-    private fun ensureChannel(context: Context): NotificationManager? {
+    fun ensureAllChannels(context: Context): NotificationManager? {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return null
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             val ch = NotificationChannel(
@@ -69,16 +71,29 @@ object MailLiveUpdateManager {
             }
             nm.createNotificationChannel(ch)
         }
+        if (nm.getNotificationChannel(CHANNEL_NEW_MAIL_ID) == null) {
+            val ch = NotificationChannel(
+                CHANNEL_NEW_MAIL_ID,
+                CHANNEL_NEW_MAIL_NAME,
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Incoming email alerts with sender, subject and quick actions"
+                setShowBadge(true)
+                enableVibration(true)
+            }
+            nm.createNotificationChannel(ch)
+        }
         return nm
     }
 
-    private fun contentOpenIntent(context: Context): PendingIntent {
+    private fun contentOpenIntent(context: Context, mailId: String? = null): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (!mailId.isNullOrBlank()) putExtra("open_mail_id", mailId)
         }
         return PendingIntent.getActivity(
             context,
-            100,
+            if (mailId.isNullOrBlank()) 100 else (200 + abs(mailId.hashCode()) % 5000),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -96,6 +111,91 @@ object MailLiveUpdateManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
     }
+
+    // -------------------------------------------------------------------------
+    // Standard High-Priority New Mail Notifications (Sound + Vibration + Mark Read)
+    // -------------------------------------------------------------------------
+
+    fun showNewMailNotification(context: Context, mail: MailItem): Boolean {
+        if (!hasNotificationPermission(context)) return false
+        val nm = ensureAllChannels(context) ?: return false
+
+        val notifId = 3000 + abs(mail.id.hashCode()) % 4000
+        val markReadIntent = Intent(context, MailLiveActionReceiver::class.java).apply {
+            action = MailLiveActionReceiver.ACTION_MARK_READ
+            putExtra(MailLiveActionReceiver.EXTRA_MAIL_ID, mail.id)
+            putExtra(MailLiveActionReceiver.EXTRA_NOTIF_ID, notifId)
+        }
+        val markReadPending = PendingIntent.getBroadcast(
+            context,
+            notifId * 10 + 2,
+            markReadIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val markReadAction = Notification.Action.Builder(
+            Icon.createWithResource(context, android.R.drawable.ic_menu_view),
+            "Mark Read",
+            markReadPending
+        ).build()
+
+        val bigBody = buildString {
+            append(mail.subject)
+            if (mail.snippet.isNotBlank()) {
+                append('\n')
+                append(mail.snippet)
+            }
+        }
+
+        val notif = Notification.Builder(context, CHANNEL_NEW_MAIL_ID)
+            .setSmallIcon(R.drawable.ic_stat_mymail)
+            .setContentTitle(mail.senderName)
+            .setContentText(mail.subject)
+            .setStyle(Notification.BigTextStyle().bigText(bigBody))
+            .setSubText(mail.category.label)
+            .setCategory(Notification.CATEGORY_EMAIL)
+            .setAutoCancel(true)
+            .setGroup(GROUP_NEW_MAIL)
+            .setWhen(mail.receivedAtMillis)
+            .setShowWhen(true)
+            .setContentIntent(contentOpenIntent(context, mail.id))
+            .addAction(markReadAction)
+            .setColor(0xFF0A84FF.toInt())
+            .build()
+
+        nm.notify(notifId, notif)
+        return true
+    }
+
+    fun showNewMailBatchNotifications(context: Context, newUnreadMails: List<MailItem>) {
+        if (newUnreadMails.isEmpty() || !hasNotificationPermission(context)) return
+        val nm = ensureAllChannels(context) ?: return
+        val capped = newUnreadMails.take(4)
+        capped.forEach { showNewMailNotification(context, it) }
+
+        if (newUnreadMails.size > 1) {
+            val inboxStyle = Notification.InboxStyle()
+                .setBigContentTitle("${newUnreadMails.size} new emails")
+            newUnreadMails.take(5).forEach { m ->
+                inboxStyle.addLine("${m.senderName}: ${m.subject}")
+            }
+            val summary = Notification.Builder(context, CHANNEL_NEW_MAIL_ID)
+                .setSmallIcon(R.drawable.ic_stat_mymail)
+                .setContentTitle("${newUnreadMails.size} new emails")
+                .setContentText(newUnreadMails.first().senderName + " · " + newUnreadMails.first().subject)
+                .setStyle(inboxStyle)
+                .setGroup(GROUP_NEW_MAIL)
+                .setGroupSummary(true)
+                .setAutoCancel(true)
+                .setContentIntent(contentOpenIntent(context))
+                .setColor(0xFF0A84FF.toInt())
+                .build()
+            nm.notify(NOTIF_ID_MAIL_SUMMARY, summary)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Android 16 Live Updates (Sleek, Clean — ZERO Oversized Right-Side Logo!)
+    // -------------------------------------------------------------------------
 
     private fun applyAndroid16LiveUpdatePromotions(
         builder: Notification.Builder,
@@ -147,7 +247,7 @@ object MailLiveUpdateManager {
         totalSec: Int = 120
     ): Boolean {
         if (!hasNotificationPermission(context)) return false
-        val nm = ensureChannel(context) ?: return false
+        val nm = ensureAllChannels(context) ?: return false
 
         val copyIntent = Intent(context, MailLiveActionReceiver::class.java).apply {
             action = MailLiveActionReceiver.ACTION_COPY_OTP
@@ -178,7 +278,6 @@ object MailLiveUpdateManager {
 
         val builder = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_mymail)
-            .setLargeIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
             .setContentTitle("Code: $otpCode")
             .setContentText("$sender · Verification")
             .setSubText("Live OTP")
@@ -203,9 +302,6 @@ object MailLiveUpdateManager {
         return true
     }
 
-    /**
-     * Posts a rich Android 16 Live Update for Delivery, Ticket, Bank Debit, Bank Credit, or Refund!
-     */
     fun showSmartEventLiveUpdate(
         context: Context,
         kind: LiveUpdateKind,
@@ -215,7 +311,7 @@ object MailLiveUpdateManager {
         progressPct: Int = 100
     ): Boolean {
         if (!hasNotificationPermission(context)) return false
-        val nm = ensureChannel(context) ?: return false
+        val nm = ensureAllChannels(context) ?: return false
 
         val (notifId, colorInt, timeoutMs) = when (kind) {
             LiveUpdateKind.DELIVERY -> Triple(NOTIF_ID_DELIVERY, 0xFFFF9500.toInt(), 30 * 60_000L)
@@ -234,7 +330,6 @@ object MailLiveUpdateManager {
 
         val builder = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_mymail)
-            .setLargeIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
             .setContentTitle(title)
             .setContentText(subtitle)
             .setSubText(kind.label)
@@ -262,7 +357,7 @@ object MailLiveUpdateManager {
         totalSec: Int = 8
     ): Boolean {
         if (!hasNotificationPermission(context)) return false
-        val nm = ensureChannel(context) ?: return false
+        val nm = ensureAllChannels(context) ?: return false
 
         val undoIntent = Intent(context, MailLiveActionReceiver::class.java).apply {
             action = MailLiveActionReceiver.ACTION_UNDO_SEND
@@ -286,7 +381,6 @@ object MailLiveUpdateManager {
 
         val builder = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_mymail)
-            .setLargeIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
             .setContentTitle("Sending Mail")
             .setContentText(subject)
             .setSubText("Tap Undo to cancel")
@@ -317,7 +411,7 @@ object MailLiveUpdateManager {
         isUpload: Boolean = false
     ): Boolean {
         if (!hasNotificationPermission(context)) return false
-        val nm = ensureChannel(context) ?: return false
+        val nm = ensureAllChannels(context) ?: return false
 
         val cancelAction = Notification.Action.Builder(
             Icon.createWithResource(context, android.R.drawable.ic_menu_close_clear_cancel),
@@ -328,7 +422,6 @@ object MailLiveUpdateManager {
         val verb = if (isUpload) "Uploading" else "Saving"
         val builder = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_mymail)
-            .setLargeIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
             .setContentTitle("$verb $fileName")
             .setContentText("$progressPct% complete")
             .setContentIntent(contentOpenIntent(context))

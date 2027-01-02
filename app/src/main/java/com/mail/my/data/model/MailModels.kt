@@ -15,6 +15,14 @@ enum class InboxViewMode(val label: String) {
     LIST("List View")
 }
 
+enum class MailSyncWindow(val label: String, val daysBack: Int?, val maxPerFolder: Int) {
+    LAST_1_MONTH("Last 1 Month", 30, 90),
+    LAST_3_MONTHS("Last 3 Months", 90, 160),
+    LAST_6_MONTHS("Last 6 Months", 180, 220),
+    LAST_1_YEAR("Last 1 Year", 365, 300),
+    ALL_MAIL("All Mail", null, 450)
+}
+
 enum class LiveUpdateKind(val label: String, val sfSymbol: String, val accentColor: Color) {
     OTP("OTP & 2FA", "key.fill", Color(0xFF0A84FF)),
     DELIVERY("Delivery & Orders", "shippingbox.fill", Color(0xFFFF9500)),
@@ -27,6 +35,7 @@ enum class LiveUpdateKind(val label: String, val sfSymbol: String, val accentCol
 @Immutable
 data class LiveUpdatePreferences(
     val masterEnabled: Boolean = true,
+    val newMailNotifications: Boolean = true,
     val otpEnabled: Boolean = true,
     val deliveryEnabled: Boolean = true,
     val ticketEnabled: Boolean = true,
@@ -206,6 +215,7 @@ data class MailItem(
     val reminderLabel: String? = null,
     val avatarColor: Color = Color(0xFF007AFF),
     val serverUid: Long = -1L,
+    val serverFolderName: String = "INBOX",
     val isSample: Boolean = false,
     val htmlBody: String? = null,
     val attachments: List<MailAttachmentMeta> = emptyList(),

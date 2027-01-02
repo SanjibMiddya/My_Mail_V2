@@ -12,6 +12,7 @@ import com.mail.my.data.model.MailAccount
 import com.mail.my.data.model.MailAttachmentMeta
 import com.mail.my.data.model.MailCategory
 import com.mail.my.data.model.MailItem
+import com.mail.my.data.model.MailSyncWindow
 import com.mail.my.data.model.ThemeMode
 import org.json.JSONArray
 import org.json.JSONObject
@@ -38,7 +39,10 @@ object MailLocalStore {
     private const val KEY_VIPS_JSON = "vips_json"
     private const val KEY_LIVE_PREFS_JSON = "live_prefs_json"
     private const val KEY_PWD_PREFIX = "enc_pwd_"
-    private const val MESSAGES_FILE = "cached_messages_v4.json"
+    private const val KEY_SYNC_WINDOW = "sync_window"
+    private const val KEY_LAST_SYNC_MS = "last_sync_ms"
+    private const val KEY_NOTIFIED_UIDS = "notified_uid_keys"
+    private const val MESSAGES_FILE = "cached_messages_v5.json"
     private const val CRASH_FILE = "last_crash_v2.txt"
 
     private fun prefs(context: Context) =
@@ -67,12 +71,39 @@ object MailLocalStore {
         prefs(context).edit().putBoolean(KEY_SHOW_SAMPLES, show).apply()
     }
 
+    fun getSyncWindow(context: Context): MailSyncWindow {
+        val raw = prefs(context).getString(KEY_SYNC_WINDOW, MailSyncWindow.LAST_1_MONTH.name)
+        return runCatching { MailSyncWindow.valueOf(raw ?: MailSyncWindow.LAST_1_MONTH.name) }
+            .getOrDefault(MailSyncWindow.LAST_1_MONTH)
+    }
+
+    fun setSyncWindow(context: Context, window: MailSyncWindow) {
+        prefs(context).edit().putString(KEY_SYNC_WINDOW, window.name).commit()
+    }
+
+    fun getLastSyncMillis(context: Context): Long =
+        prefs(context).getLong(KEY_LAST_SYNC_MS, 0L)
+
+    fun setLastSyncMillis(context: Context, millis: Long) {
+        prefs(context).edit().putLong(KEY_LAST_SYNC_MS, millis).apply()
+    }
+
+    fun loadNotifiedIds(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY_NOTIFIED_UIDS, emptySet())?.toSet() ?: emptySet()
+
+    fun saveNotifiedIds(context: Context, ids: Set<String>) {
+        // Keep bounded to most recent 500 IDs so SharedPreferences stays tiny
+        val bounded = if (ids.size > 500) ids.toList().takeLast(500).toSet() else ids
+        prefs(context).edit().putStringSet(KEY_NOTIFIED_UIDS, bounded).apply()
+    }
+
     fun loadLivePrefs(context: Context): LiveUpdatePreferences {
         val raw = prefs(context).getString(KEY_LIVE_PREFS_JSON, null) ?: return LiveUpdatePreferences()
         return runCatching {
             val o = JSONObject(raw)
             LiveUpdatePreferences(
                 masterEnabled = o.optBoolean("master", true),
+                newMailNotifications = o.optBoolean("newMail", true),
                 otpEnabled = o.optBoolean("otp", true),
                 deliveryEnabled = o.optBoolean("delivery", true),
                 ticketEnabled = o.optBoolean("ticket", true),
@@ -85,6 +116,7 @@ object MailLocalStore {
     fun saveLivePrefs(context: Context, lp: LiveUpdatePreferences) {
         val o = JSONObject().apply {
             put("master", lp.masterEnabled)
+            put("newMail", lp.newMailNotifications)
             put("otp", lp.otpEnabled)
             put("delivery", lp.deliveryEnabled)
             put("ticket", lp.ticketEnabled)
@@ -192,7 +224,7 @@ object MailLocalStore {
 
     fun saveSyncedMessages(context: Context, messages: List<MailItem>) {
         runCatching {
-            val realOnly = messages.filter { !it.isSample }.take(300)
+            val realOnly = messages.filter { !it.isSample }.take(1200)
             val arr = JSONArray()
             realOnly.forEach { m ->
                 arr.put(
@@ -230,6 +262,7 @@ object MailLocalStore {
                         if (m.reminderLabel != null) put("rem", m.reminderLabel)
                         put("col", m.avatarColor.toArgb())
                         put("uid", m.serverUid)
+                        put("sfld", m.serverFolderName)
                         if (!m.htmlBody.isNullOrBlank()) put("html", m.htmlBody.take(120_000))
                         put("full", m.fullBodyLoaded)
                         if (m.attachments.isNotEmpty()) {
@@ -299,6 +332,7 @@ object MailLocalStore {
                     reminderLabel = o.optString("rem", "").takeIf { it.isNotBlank() },
                     avatarColor = Color(o.optInt("col", 0xFF007AFF.toInt())),
                     serverUid = o.optLong("uid", -1L),
+                    serverFolderName = o.optString("sfld", "INBOX"),
                     isSample = false,
                     htmlBody = o.optString("html", "").takeIf { it.isNotBlank() },
                     attachments = buildList {

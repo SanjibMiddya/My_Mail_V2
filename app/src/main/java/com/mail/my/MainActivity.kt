@@ -102,7 +102,9 @@ import com.mail.my.data.model.SampleMailData
 import com.mail.my.data.model.SearchFilterToken
 import com.mail.my.data.model.SearchMailboxScope
 import com.mail.my.data.model.ThemeMode
+import com.mail.my.data.model.MailSyncWindow
 import com.mail.my.notifications.MailLiveUpdateManager
+import com.mail.my.notifications.MailSyncJobService
 import com.mail.my.ui.components.AboutCategoriesSheet
 import com.mail.my.ui.components.AddAccountFlowSheet
 import com.mail.my.ui.components.CategorizeSenderSheet
@@ -308,6 +310,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
     var reduceTransparency by remember { mutableStateOf(false) }
     var hdrEffects by remember { mutableStateOf(false) }
     var livePrefs by remember { mutableStateOf(MailLocalStore.loadLivePrefs(context)) }
+    var syncWindow by remember { mutableStateOf(MailLocalStore.getSyncWindow(context)) }
     var showSampleMails by remember { mutableStateOf(MailLocalStore.getShowSampleMails(context)) }
 
     SideEffect { onWindowConfig(isDark, hdrEffects && !reduceTransparency) }
@@ -753,10 +756,14 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
         }
         MailLiveUpdateManager.onUndoSendFromNotification = { performUndoSend() }
         MailLiveUpdateManager.onCancelTransfer = { transferLiveJob?.cancel() }
+        MailLiveUpdateManager.onMarkReadFromNotification = { mailId ->
+            messages = messages.map { if (it.id == mailId) it.copy(isUnread = false) else it }
+        }
         onDispose {
             MailLiveUpdateManager.onOtpCopied = null
             MailLiveUpdateManager.onUndoSendFromNotification = null
             MailLiveUpdateManager.onCancelTransfer = null
+            MailLiveUpdateManager.onMarkReadFromNotification = null
         }
     }
 
@@ -775,7 +782,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
             val pwd = acc?.let { MailLocalStore.getAccountPassword(context, it.id) }
             if (acc != null && !pwd.isNullOrBlank()) {
                 scope.launch {
-                    ImapSmtpMailEngine.syncFlagToServer(acc, pwd, target.serverUid, MailServerFlag.SEEN, !nextUnread)
+                    ImapSmtpMailEngine.syncFlagToServer(acc, pwd, target.serverUid, MailServerFlag.SEEN, !nextUnread, target.serverFolderName)
                 }
             }
         }
@@ -793,7 +800,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
             val pwd = acc?.let { MailLocalStore.getAccountPassword(context, it.id) }
             if (acc != null && !pwd.isNullOrBlank()) {
                 scope.launch {
-                    ImapSmtpMailEngine.syncFlagToServer(acc, pwd, target.serverUid, MailServerFlag.FLAGGED, nextFlag)
+                    ImapSmtpMailEngine.syncFlagToServer(acc, pwd, target.serverUid, MailServerFlag.FLAGGED, nextFlag, target.serverFolderName)
                 }
             }
         }
@@ -803,6 +810,13 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
         if (old != null) {
             messages = messages.map { if (it.id == id) it.copy(folderName = "Archive") else it }
             if (currentRoute == ROUTE_READER && activeReaderMessageId == id) popRoute()
+            if (!old.isSample && old.serverUid > 0L) {
+                val acc = accounts.firstOrNull { it.id == old.accountId && it.isLiveConnected }
+                val pwd = acc?.let { MailLocalStore.getAccountPassword(context, it.id) }
+                if (acc != null && !pwd.isNullOrBlank()) {
+                    scope.launch { ImapSmtpMailEngine.moveMessageOnServer(acc, pwd, old.serverUid, old.serverFolderName, "Archive") }
+                }
+            }
             toastHost.show(
                 title = "Archived",
                 body = old.subject,
@@ -816,8 +830,15 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
         val removed = messages.firstOrNull { it.id == id }
         if (removed != null) {
             val prevIdx = messages.indexOfFirst { it.id == id }.coerceAtLeast(0)
-            messages = messages.filterNot { it.id == id }
+            messages = messages.map { if (it.id == id) it.copy(folderName = "Trash") else it }
             if (currentRoute == ROUTE_READER && activeReaderMessageId == id) popRoute()
+            if (!removed.isSample && removed.serverUid > 0L) {
+                val acc = accounts.firstOrNull { it.id == removed.accountId && it.isLiveConnected }
+                val pwd = acc?.let { MailLocalStore.getAccountPassword(context, it.id) }
+                if (acc != null && !pwd.isNullOrBlank()) {
+                    scope.launch { ImapSmtpMailEngine.moveMessageOnServer(acc, pwd, removed.serverUid, removed.serverFolderName, "Trash") }
+                }
+            }
             toastHost.show(
                 title = "Moved to Trash",
                 body = removed.subject,
@@ -831,22 +852,34 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
             )
         }
     }
-    val syncLiveAccounts: (Boolean) -> Unit = { showToast ->
-        if (!isRefreshing) {
+    var syncJobInFlight by remember { mutableStateOf(false) }
+
+    val syncLiveAccounts: (showUi: Boolean, overrideWindow: MailSyncWindow?) -> Unit = { showUi, overrideWindow ->
+        if (!syncJobInFlight) {
             scope.launch {
-                isRefreshing = true
-                syncProgress = 0.12f
+                syncJobInFlight = true
+                if (showUi) {
+                    isRefreshing = true
+                    syncProgress = 0.14f
+                }
                 try {
                     val liveAccs = accounts.filter { it.isLiveConnected }
                     if (liveAccs.isEmpty()) {
-                        for (step in 1..5) {
-                            syncProgress = step / 5f
-                            delay(150L)
+                        if (showUi) {
+                            for (step in 1..5) {
+                                syncProgress = step / 5f
+                                delay(120L)
+                            }
                         }
                         return@launch
                     }
 
+                    val activeWindow = overrideWindow ?: syncWindow
                     val vipSet = vips.map { it.second.lowercase() }.toSet()
+                    val existingCacheById = messages.filter { !it.isSample }.associateBy { it.id }
+                    val notifiedIds = MailLocalStore.loadNotifiedIds(context).toMutableSet()
+                    val isFirstBaseline = notifiedIds.isEmpty() && existingCacheById.isEmpty()
+
                     val fetchedAll = mutableListOf<MailItem>()
                     var syncedCount = 0
                     var lastErr: String? = null
@@ -854,7 +887,14 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                     liveAccs.forEachIndexed { idx, acc ->
                         val pwd = MailLocalStore.getAccountPassword(context, acc.id)
                         if (!pwd.isNullOrBlank()) {
-                            val res = ImapSmtpMailEngine.syncAccount(acc, pwd, vipSet, maxMessages = 35)
+                            val res = ImapSmtpMailEngine.syncAccount(
+                                account = acc,
+                                password = pwd,
+                                vipEmails = vipSet,
+                                syncWindow = activeWindow,
+                                existingCacheById = existingCacheById,
+                                includeSecondaryFolders = true
+                            )
                             res.onSuccess { list ->
                                 fetchedAll.addAll(list)
                                 syncedCount += 1
@@ -862,37 +902,48 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                 lastErr = err.message ?: err.javaClass.simpleName
                             }
                         }
-                        syncProgress = ((idx + 1).toFloat() / liveAccs.size.coerceAtLeast(1)).coerceIn(0.2f, 0.95f)
+                        if (showUi) {
+                            syncProgress = ((idx + 1).toFloat() / liveAccs.size.coerceAtLeast(1)).coerceIn(0.25f, 0.95f)
+                        }
                     }
 
                     if (fetchedAll.isNotEmpty()) {
                         val fetchedIds = fetchedAll.map { it.id }.toSet()
-                        val preservedNonInboxOrSample = messages.filter { m ->
-                            (m.isSample && showSampleMails) ||
-                                (!m.isSample && m.folderName != "Inbox" && m.id !in fetchedIds)
-                        }
-                        val nextMessages = (fetchedAll + preservedNonInboxOrSample)
+                        val preservedSample = messages.filter { it.isSample && showSampleMails }
+                        val nextMessages = (fetchedAll + preservedSample)
                             .sortedByDescending { it.receivedAtMillis }
                         messages = nextMessages
                         MailLocalStore.saveSyncedMessages(context, nextMessages)
+                        MailLocalStore.setLastSyncMillis(context, System.currentTimeMillis())
 
-                        val freshOtp = fetchedAll.firstOrNull {
-                            it.isUnread && !it.otpCode.isNullOrBlank() &&
-                                (System.currentTimeMillis() - it.receivedAtMillis) < 10 * 60_000L
-                        }
-                        if (freshOtp?.otpCode != null && livePrefs.masterEnabled && livePrefs.otpEnabled) {
-                            startOtpLiveUpdate(freshOtp.senderName, freshOtp.otpCode)
+                        if (isFirstBaseline) {
+                            notifiedIds.addAll(fetchedAll.map { it.id })
+                            MailLocalStore.saveNotifiedIds(context, notifiedIds)
+                        } else {
+                            val brandNewUnread = fetchedAll.filter { m ->
+                                m.folderName == "Inbox" && m.isUnread && m.id !in notifiedIds
+                            }
+                            if (brandNewUnread.isNotEmpty()) {
+                                notifiedIds.addAll(brandNewUnread.map { it.id })
+                                MailLocalStore.saveNotifiedIds(context, notifiedIds)
+                                if (livePrefs.newMailNotifications) {
+                                    MailLiveUpdateManager.showNewMailBatchNotifications(context, brandNewUnread)
+                                }
+                                val freshOtp = brandNewUnread.firstOrNull { !it.otpCode.isNullOrBlank() }
+                                if (freshOtp?.otpCode != null && livePrefs.masterEnabled && livePrefs.otpEnabled) {
+                                    startOtpLiveUpdate(freshOtp.senderName, freshOtp.otpCode)
+                                }
+                            }
                         }
                     }
 
-                    syncProgress = 1f
-                    delay(160L)
-
-                    if (showToast) {
+                    if (showUi) {
+                        syncProgress = 1f
+                        delay(140L)
                         if (syncedCount > 0) {
                             toastHost.show(
-                                title = "Inbox Synced",
-                                body = "${fetchedAll.size} live messages updated",
+                                title = "All Folders Synced",
+                                body = "${fetchedAll.size} emails · ${activeWindow.label}",
                                 icon = { SfIcon("checkmark.circle.fill", null, tint = Color(0xFF34C759)) }
                             )
                         } else if (!lastErr.isNullOrBlank()) {
@@ -904,7 +955,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                         }
                     }
                 } catch (t: Throwable) {
-                    if (showToast) {
+                    if (showUi) {
                         toastHost.show(
                             title = "Sync Error",
                             body = "${t.javaClass.simpleName}: ${t.message ?: "Connection failed"}",
@@ -912,18 +963,27 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                         )
                     }
                 } finally {
+                    syncJobInFlight = false
                     isRefreshing = false
                     syncProgress = 0f
                 }
             }
         }
     }
-    val triggerSync: () -> Unit = { syncLiveAccounts(true) }
+    val triggerSync: () -> Unit = { syncLiveAccounts(true, null) }
 
-    // Auto-sync live connected accounts once on app open!
+    // Ensure channels + schedule 15-min background JobService + smart SILENT launch sync (NO constant loading spinner!)
     LaunchedEffect(Unit) {
+        MailLiveUpdateManager.ensureAllChannels(context)
         if (accounts.any { it.isLiveConnected }) {
-            syncLiveAccounts(false)
+            MailSyncJobService.schedulePeriodicSync(context)
+            val hasRealCache = messages.any { !it.isSample }
+            val lastSyncAge = System.currentTimeMillis() - MailLocalStore.getLastSyncMillis(context)
+            if (!hasRealCache) {
+                syncLiveAccounts(true, null)
+            } else if (lastSyncAge > 3 * 60_000L) {
+                syncLiveAccounts(false, null)
+            }
         }
     }
 
@@ -939,7 +999,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
         val pwd = MailLocalStore.getAccountPassword(context, acc.id) ?: return@LaunchedEffect
         loadingFullReaderBody = true
         try {
-            val res = ImapSmtpMailEngine.fetchFullMessage(acc, pwd, msg.serverUid)
+            val res = ImapSmtpMailEngine.fetchFullMessage(acc, pwd, msg.serverUid, msg.serverFolderName)
             res.onSuccess { full ->
                 messages = messages.map { m ->
                     if (m.id == targetId) {
@@ -1794,7 +1854,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                                     if (acc != null && !pwd.isNullOrBlank() && targetMsg.serverUid > 0L) {
                                                                         toastHost.show("Downloading ${attMeta.name}", icon = { SfIcon("arrow.down.circle", null, tint = colors.accent) })
                                                                         scope.launch {
-                                                                            val res = ImapSmtpMailEngine.downloadAttachment(context, acc, pwd, targetMsg.serverUid, attMeta)
+                                                                            val res = ImapSmtpMailEngine.downloadAttachment(context, acc, pwd, targetMsg.serverUid, attMeta, targetMsg.serverFolderName)
                                                                             res.onSuccess { file ->
                                                                                 docPreviewRequest = DocumentPreviewRequest(
                                                                                     name = attMeta.name,
@@ -1845,6 +1905,14 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                             hdrEffects = hdrEffects,
                                                             onHdrEffectsChange = { hdrEffects = it },
                                                             accounts = accounts,
+                                                            syncWindow = syncWindow,
+                                                            onSyncWindowChange = { nextWin ->
+                                                                syncWindow = nextWin
+                                                                MailLocalStore.setSyncWindow(context, nextWin)
+                                                                if (accounts.any { it.isLiveConnected }) {
+                                                                    syncLiveAccounts(true, nextWin)
+                                                                }
+                                                            },
                                                             showSampleMails = showSampleMails,
                                                             onShowSampleMailsChange = { enabled ->
                                                                 showSampleMails = enabled
@@ -1856,7 +1924,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                                     messages.filterNot { it.isSample }
                                                                 }
                                                             },
-                                                            onSyncAllAccounts = { syncLiveAccounts(true) },
+                                                            onSyncAllAccounts = { syncLiveAccounts(true, null) },
                                                             onRemoveAccount = { accId ->
                                                                 MailLocalStore.removeAccountPassword(context, accId)
                                                                 val remaining = accounts.filterNot { it.id == accId }
@@ -1875,6 +1943,13 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                                     startSmartLiveUpdate(match)
                                                                 } else {
                                                                     startOtpLiveUpdate("GitHub Security", "G7@k9P")
+                                                                }
+                                                            },
+                                                            onTestNewMailNotification = {
+                                                                val sample = messages.firstOrNull() ?: SampleMailData.createInitialMessages().first()
+                                                                runWithNotifPermission {
+                                                                    MailLiveUpdateManager.showNewMailNotification(context, sample)
+                                                                    toastHost.show("New Mail Notification Sent", sample.senderName, icon = { SfIcon("envelope.badge", null, tint = colors.accent) })
                                                                 }
                                                             },
                                                             onTestOtpAutoTrash = {
@@ -2366,7 +2441,8 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                 body = "Syncing Inbox · Privacy ${if (protectPrivacy) "On" else "Standard"}",
                                 icon = { SfIcon("checkmark.circle.fill", null, tint = Color(0xFF34C759)) }
                             )
-                            syncLiveAccounts(true)
+                            MailSyncJobService.schedulePeriodicSync(context)
+                            syncLiveAccounts(true, null)
                         },
                         onDismiss = { showAddAccount = false }
                     )

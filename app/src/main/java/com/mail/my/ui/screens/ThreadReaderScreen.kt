@@ -9,7 +9,12 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
+import android.text.style.TypefaceSpan
 import android.text.style.URLSpan
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.text.style.UnderlineSpan
 import android.util.Base64
 import androidx.compose.animation.AnimatedContent
@@ -42,7 +47,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -71,7 +78,11 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
@@ -532,12 +543,49 @@ private fun ThreadReaderBody(
             // 100% PURE JETPACK COMPOSE RICH EMAIL RENDERER
             // (ZERO WebView inside GraphicsLayer -> ZERO crash + 120Hz scrolling + Glasmio Liquid Glass Copy!)
             item(key = "reader_body") {
-                NativeRichMailRenderer(
-                    htmlBody = message.htmlBody,
-                    plainBody = message.body,
-                    messageKey = message.id,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp)
-                )
+                var showWebDialog by remember(message.id) { mutableStateOf(false) }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (!message.htmlBody.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 18.dp, end = 18.dp, top = 8.dp),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(colors.systemGray5)
+                                    .clickable { showWebDialog = true }
+                                    .padding(horizontal = 11.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                SfIcon("doc.richtext", null, size = 12.dp, tint = colors.accent)
+                                Text(
+                                    text = "Original HTML View",
+                                    style = IosTypography.caption2,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.accent
+                                )
+                            }
+                        }
+                    }
+                    NativeRichMailRenderer(
+                        htmlBody = message.htmlBody,
+                        plainBody = message.body,
+                        messageKey = message.id,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp)
+                    )
+                }
+                if (showWebDialog && !message.htmlBody.isNullOrBlank()) {
+                    StandaloneHtmlMailDialog(
+                        subject = message.subject,
+                        html = message.htmlBody,
+                        isDark = colors.isDark,
+                        onDismiss = { showWebDialog = false }
+                    )
+                }
                 Spacer(Modifier.height(28.dp))
             }
         }
@@ -551,7 +599,7 @@ private fun ThreadReaderBody(
 private sealed interface MailRenderBlock {
     data class RichText(val text: AnnotatedString) : MailRenderBlock
     data class HtmlTable(val rows: List<List<String>>, val hasHeader: Boolean) : MailRenderBlock
-    data class InlineImage(val bitmap: ImageBitmap) : MailRenderBlock
+    data class InlineImage(val bitmap: ImageBitmap, val widthPx: Int, val heightPx: Int) : MailRenderBlock
 }
 
 @Composable
@@ -693,15 +741,31 @@ private fun RenderSingleMailBlock(
             }
         }
         is MailRenderBlock.InlineImage -> {
-            Image(
-                bitmap = block.bitmap,
-                contentDescription = "Inline image",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 320.dp)
-                    .clip(ContinuousRoundedRectangle(12.dp))
-            )
+            val density = LocalDensity.current
+            val naturalW = with(density) { (block.widthPx.coerceAtLeast(32)).toDp() }.coerceAtMost(320.dp)
+            val naturalH = with(density) { (block.heightPx.coerceAtLeast(18)).toDp() }.coerceAtMost(320.dp)
+            val isSmallLogo = block.widthPx <= 420 && block.heightPx <= 220
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Image(
+                    bitmap = block.bitmap,
+                    contentDescription = "Inline image",
+                    contentScale = ContentScale.Fit,
+                    modifier = if (isSmallLogo) {
+                        Modifier
+                            .width(naturalW.coerceIn(64.dp, 240.dp))
+                            .heightIn(max = naturalH.coerceIn(28.dp, 120.dp))
+                            .clip(ContinuousRoundedRectangle(6.dp))
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 340.dp)
+                            .clip(ContinuousRoundedRectangle(12.dp))
+                    }
+                )
+            }
         }
     }
 }
@@ -740,12 +804,14 @@ private fun parseEmailIntoBlocks(
     }
 
     // Strip head/style/script/comments cleanly first
-    val cleanedHtml = htmlBody
-        .replace(Regex("<head[\\s\\S]*?</head>", RegexOption.IGNORE_CASE), "")
-        .replace(Regex("<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), "")
-        .replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), "")
-        .replace(Regex("<!--[\\s\\S]*?-->"), "")
-        .trim()
+    val cleanedHtml = preprocessInlineCssForHtmlCompat(
+        htmlBody
+            .replace(Regex("<head[\\s\\S]*?</head>", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("<!--[\\s\\S]*?-->"), "")
+            .trim()
+    )
 
     // Extract inline base64 images & structured data tables without breaking text order!
     val tokenRegex = Regex(
@@ -770,8 +836,8 @@ private fun parseEmailIntoBlocks(
             }
         } else {
             val dataUri = match.groupValues.getOrNull(2).orEmpty()
-            decodeDataUriImage(dataUri)?.let { bmp ->
-                allBlocks += MailRenderBlock.InlineImage(bmp)
+            decodeDataUriImage(dataUri)?.let { (bmp, wPx, hPx) ->
+                allBlocks += MailRenderBlock.InlineImage(bmp, wPx, hPx)
             }
         }
         cursor = match.range.last + 1
@@ -865,6 +931,10 @@ private fun spannedToAnnotatedString(
                     Typeface.ITALIC -> addStyle(SpanStyle(fontStyle = FontStyle.Italic), s, e)
                     Typeface.BOLD_ITALIC -> addStyle(SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic), s, e)
                 }
+                is TypefaceSpan -> {
+                    val fam = mapHtmlFontFamily(span.family)
+                    if (fam != null) addStyle(SpanStyle(fontFamily = fam), s, e)
+                }
                 is UnderlineSpan -> addStyle(SpanStyle(textDecoration = TextDecoration.Underline), s, e)
                 is StrikethroughSpan -> addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), s, e)
                 is RelativeSizeSpan -> {
@@ -951,16 +1021,199 @@ private fun extractHtmlTable(tableHtml: String): MailRenderBlock.HtmlTable? {
     return MailRenderBlock.HtmlTable(rows = rows.take(40), hasHeader = hasTh || rows.size >= 2)
 }
 
-private fun decodeDataUriImage(dataUri: String): ImageBitmap? {
+private fun mapHtmlFontFamily(family: String?): FontFamily? {
+    val f = family?.lowercase()?.trim().orEmpty()
+    if (f.isEmpty()) return null
+    return when {
+        f.contains("cursive") || f.contains("script") || f.contains("comic") || f.contains("corsiva") ||
+            f.contains("brush") || f.contains("handwriting") || f.contains("chancery") || f.contains("gabriola") ->
+            FontFamily.Cursive
+        f.contains("mono") || f.contains("courier") || f.contains("consolas") || f.contains("menlo") || f.contains("code") ->
+            FontFamily.Monospace
+        f.contains("serif") && !f.contains("sans") || f.contains("georgia") || f.contains("times") ||
+            f.contains("garamond") || f.contains("palatino") || f.contains("cambria") ->
+            FontFamily.Serif
+        f.contains("sans") || f.contains("arial") || f.contains("calibri") || f.contains("verdana") || f.contains("tahoma") ->
+            FontFamily.SansSerif
+        else -> null
+    }
+}
+
+/**
+ * Translates inline CSS `style="...font-family: ...; font-weight: bold; font-style: italic; color: ..."`
+ * on `<span>`/`<p>`/`<div>` into `<font face="...">` & semantic tags so `HtmlCompat.fromHtml` preserves
+ * signature fonts, serif/cursive/monospace styles, and colors cleanly!
+ */
+private fun preprocessInlineCssForHtmlCompat(html: String): String {
+    val spanStyleRe = Regex("""<(span|p|div)\b([^>]*style\s*=\s*["']([^"']+)["'][^>]*)>([\s\S]*?)</\1>""", RegexOption.IGNORE_CASE)
+    return spanStyleRe.replace(html) { m ->
+        val tag = m.groupValues[1]
+        val attrs = m.groupValues[2]
+        val style = m.groupValues[3]
+        val inner = m.groupValues[4]
+
+        val fontFam = Regex("""font-family\s*:\s*([^;]+)""", RegexOption.IGNORE_CASE)
+            .find(style)?.groupValues?.getOrNull(1)?.split(",")?.firstOrNull()?.trim()?.trim('"', '\'')
+        val colorVal = Regex("""(?:^|;|\s)color\s*:\s*(#[0-9a-fA-F]{3,6})""", RegexOption.IGNORE_CASE)
+            .find(style)?.groupValues?.getOrNull(1)?.trim()
+        val isBold = Regex("""font-weight\s*:\s*(bold|[6-9]00)""", RegexOption.IGNORE_CASE).containsMatchIn(style)
+        val isItalic = Regex("""font-style\s*:\s*italic""", RegexOption.IGNORE_CASE).containsMatchIn(style)
+
+        var wrapped = inner
+        if (isBold) wrapped = "<b>$wrapped</b>"
+        if (isItalic) wrapped = "<i>$wrapped</i>"
+        if (!fontFam.isNullOrBlank() || !colorVal.isNullOrBlank()) {
+            val fAttrs = buildString {
+                if (!fontFam.isNullOrBlank()) append(" face=\"$fontFam\"")
+                if (!colorVal.isNullOrBlank()) append(" color=\"$colorVal\"")
+            }
+            wrapped = "<font$fAttrs>$wrapped</font>"
+        }
+        "<$tag$attrs>$wrapped</$tag>"
+    }
+}
+
+private fun decodeDataUriImage(dataUri: String): Triple<ImageBitmap, Int, Int>? {
     val b64 = dataUri.substringAfter("base64,", "").trim()
     if (b64.isBlank()) return null
     return runCatching {
         val bytes = Base64.decode(b64, Base64.DEFAULT)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+        val origW = bounds.outWidth.coerceAtLeast(1)
+        val origH = bounds.outHeight.coerceAtLeast(1)
+        val maxDim = maxOf(origW, origH)
         val sample = (maxDim / 1080).coerceAtLeast(1)
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap() ?: return null
+        Triple(bmp, origW, origH)
     }.getOrNull()
+}
+
+/**
+ * Full Original Desktop HTML Mail Viewer in its OWN Android Dialog Window
+ * (100% OUTSIDE `GlasmioNavigationScaffold`'s `layerBackdrop` -> ZERO Chromium GraphicsLayer crash!).
+ */
+@Composable
+private fun StandaloneHtmlMailDialog(
+    subject: String,
+    html: String,
+    isDark: Boolean,
+    onDismiss: () -> Unit
+) {
+    val colors = GlasmioTheme.colors
+    val context = LocalContext.current
+    var lightCanvas by remember { mutableStateOf(true) }
+
+    val doc = remember(html, lightCanvas) {
+        val darkCss = if (!lightCanvas) {
+            "html,body{background:#0D0F14 !important;color:#F2F2F7 !important;} body *{background-color:transparent !important;color:#F2F2F7 !important;} a,a *{color:#0A84FF !important;}"
+        } else {
+            "html,body{background:#FFFFFF !important;color:#1C1C1E !important;}"
+        }
+        """
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+            <style>
+                * { box-sizing: border-box; max-width: 100%; }
+                body { margin: 0; padding: 14px; font-family: -apple-system, Roboto, sans-serif; line-height: 1.48; word-wrap: break-word; }
+                img { height: auto; max-width: 100%; }
+                table { max-width: 100%; border-collapse: collapse; }
+                $darkCss
+            </style>
+        </head>
+        <body>$html</body>
+        </html>
+        """.trimIndent()
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(if (isDark) Color(0xFF0B0C10) else Color(0xFFF2F2F7))
+                .padding(top = 36.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(colors.systemGray5)
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    SfIcon("xmark", "Close", size = 15.dp, tint = colors.content)
+                }
+                Text(
+                    text = subject,
+                    style = IosTypography.subheadline,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.content,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(colors.systemGray5)
+                        .clickable { lightCanvas = !lightCanvas }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (lightCanvas) "Dark" else "Light",
+                        style = IosTypography.caption1,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.accent
+                    )
+                }
+            }
+            AndroidView(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        settings.apply {
+                            javaScriptEnabled = false
+                            domStorageEnabled = false
+                            allowFileAccess = false
+                            loadsImagesAutomatically = true
+                            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                            builtInZoomControls = true
+                            displayZoomControls = false
+                            useWideViewPort = true
+                            loadWithOverviewMode = true
+                        }
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                val uri = request?.url ?: return false
+                                if (uri.scheme?.lowercase() in setOf("http", "https", "mailto", "tel")) {
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                                    return true
+                                }
+                                return false
+                            }
+                        }
+                    }
+                },
+                update = { wv ->
+                    val key = "${html.hashCode()}_$lightCanvas"
+                    if (wv.tag != key) {
+                        wv.tag = key
+                        wv.loadDataWithBaseURL("https://localhost/", doc, "text/html", "UTF-8", null)
+                    }
+                }
+            )
+        }
+    }
 }

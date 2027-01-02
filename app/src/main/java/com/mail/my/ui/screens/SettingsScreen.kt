@@ -26,6 +26,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import com.mail.my.data.model.MailAccount
+import com.mail.my.data.model.MailSyncWindow
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -93,6 +94,8 @@ fun SettingsScreen(
     hdrEffects: Boolean,
     onHdrEffectsChange: (Boolean) -> Unit,
     accounts: List<MailAccount>,
+    syncWindow: MailSyncWindow,
+    onSyncWindowChange: (MailSyncWindow) -> Unit,
     showSampleMails: Boolean,
     onShowSampleMailsChange: (Boolean) -> Unit,
     onSyncAllAccounts: () -> Unit,
@@ -100,6 +103,7 @@ fun SettingsScreen(
     livePrefs: LiveUpdatePreferences,
     onLivePrefsChange: (LiveUpdatePreferences) -> Unit,
     onTestLiveUpdate: (LiveUpdateKind) -> Unit,
+    onTestNewMailNotification: () -> Unit,
     onTestOtpAutoTrash: () -> Unit,
     headerPadding: PaddingValues,
     bottomPadding: Dp,
@@ -235,11 +239,17 @@ fun SettingsScreen(
                     GlasmioPreferenceGroupTitle("Android 16 Live Updates & Smart OTP")
                     GlasmioGroupedList {
                         GlasmioSwitchPreference(
+                            title = { Text("New Mail Notifications") },
+                            description = "Alert with sound & Mark Read button when new emails arrive in background",
+                            checked = livePrefs.newMailNotifications,
+                            onCheckedChange = { onLivePrefsChange(livePrefs.copy(newMailNotifications = it)) },
+                            showTopSeparator = false
+                        )
+                        GlasmioSwitchPreference(
                             title = { Text("Enable Live Updates") },
                             description = "Status-bar Live Update pills & lock-screen progress cards",
                             checked = livePrefs.masterEnabled,
-                            onCheckedChange = { onLivePrefsChange(livePrefs.copy(masterEnabled = it)) },
-                            showTopSeparator = false
+                            onCheckedChange = { onLivePrefsChange(livePrefs.copy(masterEnabled = it)) }
                         )
                         GlasmioSwitchPreference(
                             title = { Text("Auto-Trash Expired OTP Mails") },
@@ -274,9 +284,15 @@ fun SettingsScreen(
                     GlasmioPreferenceGroupTitle("Test Live Updates Now")
                     GlasmioGroupedList {
                         GlasmioPreferenceEntry(
+                            title = { Text("Test New Mail Notification") },
+                            description = "Fires a standard incoming email alert with Mark Read button",
+                            icon = { SfIcon("envelope.badge", null, tint = Color(0xFF007AFF)) },
+                            showTopSeparator = false,
+                            onClick = onTestNewMailNotification
+                        )
+                        GlasmioPreferenceEntry(
                             title = { Text("Test Mixed OTP (G7@k9P) + Copy") },
                             icon = { SfIcon("key.fill", null, tint = Color(0xFF0A84FF)) },
-                            showTopSeparator = false,
                             onClick = { onTestLiveUpdate(LiveUpdateKind.OTP) }
                         )
                         GlasmioPreferenceEntry(
@@ -338,10 +354,22 @@ fun SettingsScreen(
                             showTopSeparator = liveAccounts.isNotEmpty(),
                             onClick = onOpenAddAccount
                         )
+                        GlasmioListRow(
+                            title = "Sync Mail Period",
+                            subtitle = "Applies automatically to Inbox, Sent, Drafts, Archive, Junk & Trash",
+                            trailing = {
+                                GlasmioPopUpButton(
+                                    selected = syncWindow,
+                                    items = MailSyncWindow.entries,
+                                    onSelected = onSyncWindowChange,
+                                    label = { it.label }
+                                )
+                            }
+                        )
                         if (liveAccounts.isNotEmpty()) {
                             GlasmioPreferenceEntry(
-                                title = { Text("Sync Live Accounts Now") },
-                                description = "Fetch latest real messages over encrypted IMAP",
+                                title = { Text("Sync All Folders Now") },
+                                description = "Sync Inbox, Sent, Drafts, Archive, Junk & Trash (${syncWindow.label})",
                                 icon = { SfIcon("arrow.clockwise", null, tint = Color(0xFF34C759)) },
                                 onClick = onSyncAllAccounts
                             )

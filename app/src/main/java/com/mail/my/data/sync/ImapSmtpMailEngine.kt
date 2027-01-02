@@ -11,6 +11,7 @@ import com.mail.my.data.model.MailAccount
 import com.mail.my.data.model.MailAttachmentMeta
 import com.mail.my.data.model.MailCategory
 import com.mail.my.data.model.MailItem
+import com.mail.my.data.model.MailSyncWindow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
@@ -52,11 +53,11 @@ data class FullMessagePayload(
 )
 
 /**
- * Phase 2 Production Native Android TLS IMAP4rev1 + SMTP Engine (v3.5):
- *  - Uses RFC 3501 `BODYSTRUCTURE` to fetch ONLY exact `text/plain` & `text/html` MIME sections
- *    -> ZERO raw MIME boundaries, ZERO CSS/Outlook VML dumps, ZERO Base64 attachment garbage!
- *  - On-demand `fetchFullMessage()` resolves full HTML + inline `cid:` images + real attachment metadata.
- *  - On-demand `downloadAttachment()` fetches and decodes real PDFs/images/docs directly into Quick Look!
+ * Phase 2 Production Native Android TLS IMAP4rev1 + SMTP Engine (v3.7):
+ *  - Multi-folder auto-discovery (`LIST "" "*"`): Inbox, Sent, Drafts, Archive, Junk, Trash!
+ *  - Real RFC 3501 `UID SEARCH SINCE <dd-MMM-yyyy>` honoring `MailSyncWindow` (1M/3M/6M/1Y/All).
+ *  - Ultra-fast delta sync: skips re-downloading already-cached UIDs and updates flags in 1 shot!
+ *  - Server-side `moveMessageOnServer()` for Trash & Archive + accurate `serverFolderName` tracking.
  */
 object ImapSmtpMailEngine {
 
@@ -110,7 +111,7 @@ object ImapSmtpMailEngine {
             val client = NativeImapClient(imapHost.trim(), imapPort)
             try {
                 client.connectAndLogin(email.trim(), password)
-                client.selectInbox()
+                client.selectMailbox("INBOX", readOnly = true)
                 client.logout()
             } finally {
                 client.closeQuietly()
@@ -125,7 +126,9 @@ object ImapSmtpMailEngine {
         account: MailAccount,
         password: String,
         vipEmails: Set<String>,
-        maxMessages: Int = 30
+        syncWindow: MailSyncWindow = MailSyncWindow.LAST_1_MONTH,
+        existingCacheById: Map<String, MailItem> = emptyMap(),
+        includeSecondaryFolders: Boolean = true
     ): Result<List<MailItem>> = withContext(Dispatchers.IO) {
         try {
             val host = account.imapHost.ifBlank { presetForProvider(account.provider, account.email).imapHost }
@@ -133,76 +136,74 @@ object ImapSmtpMailEngine {
             val synced = mutableListOf<MailItem>()
             try {
                 client.connectAndLogin(account.email, password)
-                val total = client.selectInbox()
-                if (total > 0) {
-                    val start = (total - maxMessages + 1).coerceAtLeast(1)
-                    val envelopes = client.fetchHeadersAndStructure(start, total)
-                        .sortedByDescending { it.uid }
+                val folderMap = if (includeSecondaryFolders) {
+                    discoverStandardFolders(client)
+                } else {
+                    linkedMapOf("Inbox" to "INBOX")
+                }
 
-                    for (env in envelopes) {
-                        runCatching {
-                            val parts = parseBodyStructure(env.bodyStructure)
-                            val plainPart = parts.firstOrNull { !it.isAttachment && it.mimeType == "text/plain" }
-                            val htmlPart = parts.firstOrNull { !it.isAttachment && it.mimeType == "text/html" }
-                            val attachments = parts.filter { it.isAttachment }.map { p ->
-                                MailAttachmentMeta(
-                                    partId = p.sectionId,
-                                    name = p.filename ?: "Attachment",
-                                    mimeType = p.mimeType,
-                                    sizeLabel = formatByteSize(p.sizeBytes),
-                                    encoding = p.encoding
-                                )
-                            }
+                val sinceImapDate = syncWindow.daysBack?.let { days ->
+                    val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -days) }
+                    SimpleDateFormat("dd-MMM-yyyy", Locale.US).format(cal.time)
+                }
 
-                            var plainBody = ""
-                            var htmlBody: String? = null
-                            var loadedFull = false
+                for ((uiFolder, serverFolder) in folderMap) {
+                    runCatching {
+                        val total = client.selectMailbox(serverFolder, readOnly = true)
+                        if (total <= 0) return@runCatching
 
-                            if (plainPart != null || htmlPart != null) {
-                                if (plainPart != null) {
-                                    val rawP = client.fetchUidSection(env.uid, plainPart.sectionId, maxBytes = 65_536)
-                                    if (!rawP.isNullOrBlank()) {
-                                        plainBody = sanitizePlainText(decodeMimeText(rawP, plainPart.encoding, plainPart.charset))
-                                    }
-                                }
-                                if (htmlPart != null) {
-                                    val rawH = client.fetchUidSection(env.uid, htmlPart.sectionId, maxBytes = 196_608)
-                                    if (!rawH.isNullOrBlank()) {
-                                        val decodedH = decodeMimeText(rawH, htmlPart.encoding, htmlPart.charset)
-                                        if (decodedH.isNotBlank()) {
-                                            htmlBody = sanitizeHtmlForViewer(decodedH)
-                                            if (plainBody.isBlank()) {
-                                                plainBody = sanitizePlainText(stripHtmlToPlain(decodedH))
-                                            }
-                                            loadedFull = !decodedH.contains("cid:", ignoreCase = true)
-                                        }
-                                    }
-                                } else if (plainBody.isNotBlank()) {
-                                    loadedFull = true
-                                }
+                        val cap = if (uiFolder == "Inbox") syncWindow.maxPerFolder else (syncWindow.maxPerFolder / 2).coerceIn(25, 120)
+                        val matchingUids = client.uidSearchSince(sinceImapDate)
+                            .sortedDescending()
+                            .take(cap)
+
+                        if (matchingUids.isEmpty()) return@runCatching
+
+                        // Split into already-cached UIDs (fast flag refresh!) vs brand-new UIDs (full fetch!)
+                        val newUids = mutableListOf<Long>()
+                        val cachedUids = mutableListOf<Long>()
+                        for (uid in matchingUids) {
+                            val id = "imap_${account.id}_${uiFolder}_$uid"
+                            val cached = existingCacheById[id]
+                            if (cached != null && !cached.snippet.contains("&amp;")) {
+                                cachedUids += uid
                             } else {
-                                val rawText = client.fetchUidSection(env.uid, "TEXT", maxBytes = 98_304).orEmpty()
-                                val hdrs = parseHeaders(env.headerBlock)
-                                val parsed = parseRecursiveMimeFallback(
-                                    rawBody = rawText,
-                                    contentType = hdrs["content-type"].orEmpty(),
-                                    transferEncoding = hdrs["content-transfer-encoding"].orEmpty()
-                                )
-                                plainBody = parsed.plainBody
-                                htmlBody = parsed.htmlBody
-                                loadedFull = true
+                                newUids += uid
                             }
+                        }
 
-                            synced += buildMailItem(
-                                account = account,
-                                folderName = "Inbox",
-                                env = env,
-                                plainBody = plainBody,
-                                htmlBody = htmlBody,
-                                attachments = attachments,
-                                fullBodyLoaded = loadedFull,
-                                vipEmails = vipEmails
-                            )
+                        // 1. Ultra-fast single-command FLAGS refresh for cached UIDs
+                        if (cachedUids.isNotEmpty()) {
+                            val flagsByUid = client.fetchUidFlags(cachedUids)
+                            for (uid in cachedUids) {
+                                val id = "imap_${account.id}_${uiFolder}_$uid"
+                                val old = existingCacheById[id] ?: continue
+                                val fl = flagsByUid[uid]?.uppercase(Locale.US)
+                                synced += if (fl != null) {
+                                    old.copy(
+                                        isUnread = !fl.contains("\\SEEN"),
+                                        isFlagged = fl.contains("\\FLAGGED"),
+                                        serverFolderName = serverFolder
+                                    )
+                                } else old
+                            }
+                        }
+
+                        // 2. Fetch envelopes + clean text/html for NEW UIDs in safe chunks of 25
+                        for (chunk in newUids.chunked(25)) {
+                            val envelopes = client.fetchHeadersAndStructureByUids(chunk)
+                            for (env in envelopes) {
+                                runCatching {
+                                    synced += fetchAndMapEnvelope(
+                                        client = client,
+                                        account = account,
+                                        uiFolder = uiFolder,
+                                        serverFolder = serverFolder,
+                                        env = env,
+                                        vipEmails = vipEmails
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -210,25 +211,124 @@ object ImapSmtpMailEngine {
             } finally {
                 client.closeQuietly()
             }
-            Result.success(synced)
+            Result.success(synced.sortedByDescending { it.receivedAtMillis })
         } catch (t: Throwable) {
             Result.failure(t)
         }
     }
 
+    private fun discoverStandardFolders(client: NativeImapClient): LinkedHashMap<String, String> {
+        val result = LinkedHashMap<String, String>()
+        result["Inbox"] = "INBOX"
+        val listed = runCatching { client.listMailboxes() }.getOrDefault(emptyList())
+        if (listed.isEmpty()) return result
+
+        fun matchFolder(specialAttr: String, names: List<String>): String? {
+            listed.firstOrNull { (attrs, _) -> attrs.contains(specialAttr, ignoreCase = true) }?.let { return it.second }
+            for (cand in names) {
+                listed.firstOrNull { (_, name) ->
+                    val tail = name.substringAfterLast('/').substringAfterLast('.').trim()
+                    name.equals(cand, true) || tail.equals(cand, true)
+                }?.let { return it.second }
+            }
+            return null
+        }
+
+        matchFolder("\\Sent", listOf("Sent", "Sent Items", "Sent Mail", "Sent Messages"))?.let { result["Sent"] = it }
+        matchFolder("\\Drafts", listOf("Drafts", "Draft"))?.let { result["Drafts"] = it }
+        matchFolder("\\Archive", listOf("Archive", "Archives", "All Mail"))?.let { result["Archive"] = it }
+        matchFolder("\\Junk", listOf("Junk", "Spam", "Junk Email", "Bulk Mail"))?.let { result["Junk"] = it }
+        matchFolder("\\Trash", listOf("Trash", "Deleted Items", "Deleted Messages", "Bin"))?.let { result["Trash"] = it }
+        return result
+    }
+
+    private fun fetchAndMapEnvelope(
+        client: NativeImapClient,
+        account: MailAccount,
+        uiFolder: String,
+        serverFolder: String,
+        env: RawEnvelope,
+        vipEmails: Set<String>
+    ): MailItem {
+        val parts = parseBodyStructure(env.bodyStructure)
+        val plainPart = parts.firstOrNull { !it.isAttachment && it.mimeType == "text/plain" }
+        val htmlPart = parts.firstOrNull { !it.isAttachment && it.mimeType == "text/html" }
+        val attachments = parts.filter { it.isAttachment }.map { p ->
+            MailAttachmentMeta(
+                partId = p.sectionId,
+                name = p.filename ?: "Attachment",
+                mimeType = p.mimeType,
+                sizeLabel = formatByteSize(p.sizeBytes),
+                encoding = p.encoding
+            )
+        }
+
+        var plainBody = ""
+        var htmlBody: String? = null
+        var loadedFull = false
+
+        if (plainPart != null || htmlPart != null) {
+            if (plainPart != null) {
+                val rawP = client.fetchUidSection(env.uid, plainPart.sectionId, maxBytes = 65_536)
+                if (!rawP.isNullOrBlank()) {
+                    plainBody = sanitizePlainText(decodeMimeText(rawP, plainPart.encoding, plainPart.charset))
+                }
+            }
+            if (htmlPart != null) {
+                val rawH = client.fetchUidSection(env.uid, htmlPart.sectionId, maxBytes = 196_608)
+                if (!rawH.isNullOrBlank()) {
+                    val decodedH = decodeMimeText(rawH, htmlPart.encoding, htmlPart.charset)
+                    if (decodedH.isNotBlank()) {
+                        htmlBody = sanitizeHtmlForViewer(decodedH)
+                        if (plainBody.isBlank()) {
+                            plainBody = sanitizePlainText(stripHtmlToPlain(decodedH))
+                        }
+                        loadedFull = !decodedH.contains("cid:", ignoreCase = true)
+                    }
+                }
+            } else if (plainBody.isNotBlank()) {
+                loadedFull = true
+            }
+        } else {
+            val rawText = client.fetchUidSection(env.uid, "TEXT", maxBytes = 98_304).orEmpty()
+            val hdrs = parseHeaders(env.headerBlock)
+            val parsed = parseRecursiveMimeFallback(
+                rawBody = rawText,
+                contentType = hdrs["content-type"].orEmpty(),
+                transferEncoding = hdrs["content-transfer-encoding"].orEmpty()
+            )
+            plainBody = parsed.plainBody
+            htmlBody = parsed.htmlBody
+            loadedFull = true
+        }
+
+        return buildMailItem(
+            account = account,
+            folderName = uiFolder,
+            serverFolderName = serverFolder,
+            env = env,
+            plainBody = plainBody,
+            htmlBody = htmlBody,
+            attachments = attachments,
+            fullBodyLoaded = loadedFull,
+            vipEmails = vipEmails
+        )
+    }
+
     suspend fun fetchFullMessage(
         account: MailAccount,
         password: String,
-        serverUid: Long
+        serverUid: Long,
+        serverFolderName: String = "INBOX"
     ): Result<FullMessagePayload> = withContext(Dispatchers.IO) {
         try {
             val host = account.imapHost.ifBlank { presetForProvider(account.provider, account.email).imapHost }
             val client = NativeImapClient(host, account.imapPort)
             try {
                 client.connectAndLogin(account.email, password)
-                client.selectInbox(readOnly = true)
+                client.selectMailbox(serverFolderName.ifBlank { "INBOX" }, readOnly = true)
                 val env = client.fetchSingleHeaderAndStructure(serverUid)
-                    ?: throw IOException("Message UID $serverUid not found on server")
+                    ?: throw IOException("Message UID $serverUid not found in $serverFolderName")
                 val parts = parseBodyStructure(env.bodyStructure)
 
                 val plainPart = parts.firstOrNull { !it.isAttachment && it.mimeType == "text/plain" }
@@ -306,14 +406,15 @@ object ImapSmtpMailEngine {
         account: MailAccount,
         password: String,
         serverUid: Long,
-        meta: MailAttachmentMeta
+        meta: MailAttachmentMeta,
+        serverFolderName: String = "INBOX"
     ): Result<File> = withContext(Dispatchers.IO) {
         try {
             val host = account.imapHost.ifBlank { presetForProvider(account.provider, account.email).imapHost }
             val client = NativeImapClient(host, account.imapPort)
             try {
                 client.connectAndLogin(account.email, password)
-                client.selectInbox(readOnly = true)
+                client.selectMailbox(serverFolderName.ifBlank { "INBOX" }, readOnly = true)
                 val raw = client.fetchUidSection(serverUid, meta.partId, maxBytes = 10 * 1024 * 1024)
                     ?: throw IOException("Attachment data not found")
                 val bytes = decodeMimeBytes(raw, meta.encoding)
@@ -368,7 +469,8 @@ object ImapSmtpMailEngine {
         password: String,
         serverUid: Long,
         flag: MailServerFlag,
-        value: Boolean
+        value: Boolean,
+        serverFolderName: String = "INBOX"
     ) = withContext(Dispatchers.IO) {
         if (!account.isLiveConnected || serverUid <= 0L) return@withContext
         runCatching {
@@ -376,8 +478,33 @@ object ImapSmtpMailEngine {
             val client = NativeImapClient(host, account.imapPort)
             try {
                 client.connectAndLogin(account.email, password)
-                client.selectInbox(readOnly = false)
+                client.selectMailbox(serverFolderName.ifBlank { "INBOX" }, readOnly = false)
                 client.setUidFlag(serverUid, flag.imapToken, value)
+                client.logout()
+            } finally {
+                client.closeQuietly()
+            }
+        }
+    }
+
+    suspend fun moveMessageOnServer(
+        account: MailAccount,
+        password: String,
+        serverUid: Long,
+        fromServerFolder: String,
+        targetUiFolder: String
+    ) = withContext(Dispatchers.IO) {
+        if (!account.isLiveConnected || serverUid <= 0L) return@withContext
+        runCatching {
+            val host = account.imapHost.ifBlank { presetForProvider(account.provider, account.email).imapHost }
+            val client = NativeImapClient(host, account.imapPort)
+            try {
+                client.connectAndLogin(account.email, password)
+                val map = discoverStandardFolders(client)
+                val destFolder = map[targetUiFolder] ?: return@runCatching
+                if (destFolder.equals(fromServerFolder, ignoreCase = true)) return@runCatching
+                client.selectMailbox(fromServerFolder.ifBlank { "INBOX" }, readOnly = false)
+                client.copyAndDeleteUid(serverUid, destFolder)
                 client.logout()
             } finally {
                 client.closeQuietly()
@@ -388,14 +515,14 @@ object ImapSmtpMailEngine {
     private fun openPlainSocket(host: String, port: Int): Socket {
         val s = Socket()
         s.connect(InetSocketAddress(host, port), 15_000)
-        s.soTimeout = 22_000
+        s.soTimeout = 24_000
         return s
     }
 
     private fun upgradeToTls(rawSocket: Socket, host: String, port: Int): SSLSocket {
         val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
         val ssl = factory.createSocket(rawSocket, host, port, true) as SSLSocket
-        ssl.soTimeout = 22_000
+        ssl.soTimeout = 24_000
         val supported = ssl.supportedProtocols.orEmpty().toSet()
         val preferred = listOf("TLSv1.3", "TLSv1.2").filter { it in supported }
         if (preferred.isNotEmpty()) {
@@ -541,13 +668,29 @@ object ImapSmtpMailEngine {
             throw IOException(cleanLoginErr.ifBlank { "Authentication failed" })
         }
 
-        fun selectInbox(readOnly: Boolean = true): Int {
+        fun listMailboxes(): List<Pair<String, String>> {
             val tag = nextTag()
-            val cmd = if (readOnly) "EXAMINE INBOX" else "SELECT INBOX"
-            sendRaw("$tag $cmd\r\n")
+            sendRaw("$tag LIST \"\" \"*\"\r\n")
+            val (_, lines) = readUntilTag(tag)
+            val out = mutableListOf<Pair<String, String>>()
+            val re = Regex("""^\*\s+LIST\s+\(([^)]*)\)\s+(?:"[^"]*"|NIL)\s+(.+)$""", RegexOption.IGNORE_CASE)
+            for (ln in lines) {
+                val m = re.find(ln) ?: continue
+                val attrs = m.groupValues[1]
+                if (attrs.contains("\\Noselect", ignoreCase = true)) continue
+                val name = m.groupValues[2].trim().trim('"')
+                if (name.isNotBlank()) out += (attrs to name)
+            }
+            return out
+        }
+
+        fun selectMailbox(mailbox: String, readOnly: Boolean = true): Int {
+            val tag = nextTag()
+            val cmd = if (readOnly) "EXAMINE" else "SELECT"
+            sendRaw("$tag $cmd ${quoteImap(mailbox)}\r\n")
             val (status, lines) = readUntilTag(tag)
             if (!status.startsWith("$tag OK", ignoreCase = true)) {
-                throw IOException("Could not open INBOX: ${status.removePrefix(tag).trim()}")
+                throw IOException("Could not open $mailbox: ${status.removePrefix(tag).trim()}")
             }
             var exists = 0
             val existsRegex = Regex("""^\*\s+(\d+)\s+EXISTS\b""", RegexOption.IGNORE_CASE)
@@ -557,19 +700,51 @@ object ImapSmtpMailEngine {
             return exists
         }
 
-        fun fetchHeadersAndStructure(start: Int, end: Int): List<RawEnvelope> {
+        fun uidSearchSince(sinceImapDate: String?): List<Long> {
             val tag = nextTag()
-            val cmd = "$tag FETCH $start:$end (UID FLAGS INTERNALDATE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE LIST-UNSUBSCRIBE CONTENT-TYPE CONTENT-TRANSFER-ENCODING)])\r\n"
+            val criteria = if (sinceImapDate != null) "SINCE $sinceImapDate" else "ALL"
+            sendRaw("$tag UID SEARCH $criteria\r\n")
+            val (_, lines) = readUntilTag(tag)
+            val uids = mutableListOf<Long>()
+            for (ln in lines) {
+                if (ln.startsWith("* SEARCH", ignoreCase = true)) {
+                    ln.removePrefix("* SEARCH").removePrefix("* search").trim()
+                        .split(Regex("\\s+"))
+                        .mapNotNull { it.toLongOrNull() }
+                        .forEach { uids += it }
+                }
+            }
+            return uids
+        }
+
+        fun fetchUidFlags(uids: List<Long>): Map<Long, String> {
+            if (uids.isEmpty()) return emptyMap()
+            val out = LinkedHashMap<Long, String>()
+            for (chunk in uids.chunked(60)) {
+                val tag = nextTag()
+                val set = chunk.joinToString(",")
+                sendRaw("$tag UID FETCH $set (UID FLAGS)\r\n")
+                val (_, lines) = readUntilTag(tag)
+                for (ln in lines) {
+                    val u = Regex("""\bUID\s+(\d+)""", RegexOption.IGNORE_CASE).find(ln)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                    val f = Regex("""\bFLAGS\s*\(([^)]*)\)""", RegexOption.IGNORE_CASE).find(ln)?.groupValues?.getOrNull(1)
+                    if (u != null && f != null) out[u] = f
+                }
+            }
+            return out
+        }
+
+        fun fetchHeadersAndStructureByUids(uids: List<Long>): List<RawEnvelope> {
+            if (uids.isEmpty()) return emptyList()
+            val tag = nextTag()
+            val set = uids.joinToString(",")
+            val cmd = "$tag UID FETCH $set (UID FLAGS INTERNALDATE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE LIST-UNSUBSCRIBE CONTENT-TYPE CONTENT-TRANSFER-ENCODING)])\r\n"
             sendRaw(cmd)
             return readEnvelopesUntilTag(tag)
         }
 
-        fun fetchSingleHeaderAndStructure(uid: Long): RawEnvelope? {
-            val tag = nextTag()
-            val cmd = "$tag UID FETCH $uid (UID FLAGS INTERNALDATE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE LIST-UNSUBSCRIBE CONTENT-TYPE CONTENT-TRANSFER-ENCODING)])\r\n"
-            sendRaw(cmd)
-            return readEnvelopesUntilTag(tag).firstOrNull()
-        }
+        fun fetchSingleHeaderAndStructure(uid: Long): RawEnvelope? =
+            fetchHeadersAndStructureByUids(listOf(uid)).firstOrNull()
 
         private fun readEnvelopesUntilTag(tag: String): List<RawEnvelope> {
             val results = mutableListOf<RawEnvelope>()
@@ -653,6 +828,18 @@ object ImapSmtpMailEngine {
             readUntilTag(tag)
         }
 
+        fun copyAndDeleteUid(uid: Long, destFolder: String) {
+            val tCopy = nextTag()
+            sendRaw("$tCopy UID COPY $uid ${quoteImap(destFolder)}\r\n")
+            val (copyStatus, _) = readUntilTag(tCopy)
+            if (copyStatus.startsWith("$tCopy OK", ignoreCase = true)) {
+                setUidFlag(uid, "\\Deleted", true)
+                val tExp = nextTag()
+                sendRaw("$tExp EXPUNGE\r\n")
+                readUntilTag(tExp)
+            }
+        }
+
         fun logout() {
             runCatching {
                 val tag = nextTag()
@@ -718,9 +905,7 @@ object ImapSmtpMailEngine {
         var pos = 0
         val n = expr.length
 
-        fun skipWs() {
-            while (pos < n && expr[pos].isWhitespace()) pos++
-        }
+        fun skipWs() { while (pos < n && expr[pos].isWhitespace()) pos++ }
 
         fun readExpr(): SExpr? {
             skipWs()
@@ -731,10 +916,7 @@ object ImapSmtpMailEngine {
                     val list = mutableListOf<SExpr>()
                     while (pos < n) {
                         skipWs()
-                        if (pos < n && expr[pos] == ')') {
-                            pos++
-                            break
-                        }
+                        if (pos < n && expr[pos] == ')') { pos++; break }
                         val child = readExpr() ?: break
                         list += child
                     }
@@ -786,9 +968,7 @@ object ImapSmtpMailEngine {
                         partIndex++
                         val sec = if (prefix.isEmpty()) "$partIndex" else "$prefix.$partIndex"
                         walk(child, sec)
-                    } else {
-                        break
-                    }
+                    } else break
                 }
                 return
             }
@@ -823,16 +1003,7 @@ object ImapSmtpMailEngine {
             val isAttachment = disposition == "attachment" ||
                 (decodedFilename != null && !isInlineCidImage && mimeType != "text/plain" && mimeType != "text/html")
 
-            out += MimePartSpec(
-                sectionId = section,
-                mimeType = mimeType,
-                charset = charset,
-                encoding = encoding,
-                sizeBytes = sizeBytes,
-                contentId = contentId,
-                filename = decodedFilename,
-                isAttachment = isAttachment
-            )
+            out += MimePartSpec(section, mimeType, charset, encoding, sizeBytes, contentId, decodedFilename, isAttachment)
         }
 
         walk(root, "")
@@ -1100,9 +1271,10 @@ object ImapSmtpMailEngine {
     }
 
     private fun sanitizePlainText(text: String): String {
+        val decoded = decodeHtmlEntities(text)
         val out = StringBuilder()
         var inMimeHeaderBlock = false
-        for (rawLine in text.lines()) {
+        for (rawLine in decoded.lines()) {
             val line = rawLine.trimEnd('\r')
             val trimmed = line.trim()
 
@@ -1139,6 +1311,7 @@ object ImapSmtpMailEngine {
     private fun buildMailItem(
         account: MailAccount,
         folderName: String,
+        serverFolderName: String,
         env: RawEnvelope,
         plainBody: String,
         htmlBody: String?,
@@ -1150,7 +1323,7 @@ object ImapSmtpMailEngine {
         val fromRaw = decodeRfc2047(headers["from"].orEmpty())
         val (senderName, senderEmail) = parseSender(fromRaw)
         val toEmails = decodeRfc2047(headers["to"].orEmpty()).ifBlank { account.email }
-        val subject = decodeRfc2047(headers["subject"].orEmpty()).trim().ifBlank { "(No Subject)" }
+        val subject = decodeHtmlEntities(decodeRfc2047(headers["subject"].orEmpty())).trim().ifBlank { "(No Subject)" }
         val isMailingList = !headers["list-unsubscribe"].isNullOrBlank()
 
         val finalBody = plainBody.trim().ifBlank { "(Tap to view message)" }
@@ -1166,8 +1339,12 @@ object ImapSmtpMailEngine {
         val isFlagged = upperFlags.contains("\\FLAGGED")
         val isVip = senderEmail.lowercase() in vipEmails
 
-        val otpInfo = SmartMailIntelligence.detectOtp(subject, finalBody, hasAttachments = attachments.isNotEmpty())
-        val eventMeta = detectSmartEvent(subject, finalBody, otpInfo?.code)
+        val otpInfo = if (folderName == "Inbox") {
+            SmartMailIntelligence.detectOtp(subject, finalBody, hasAttachments = attachments.isNotEmpty())
+        } else null
+        val eventMeta = if (folderName == "Inbox") {
+            detectSmartEvent(subject, finalBody, otpInfo?.code)
+        } else Triple(null, null, 0)
         val category = classifyCategory(subject, finalBody, senderEmail, isMailingList, eventMeta.first)
         val colorIdx = abs(senderEmail.lowercase().hashCode()) % avatarPalette.size
         val firstAtt = attachments.firstOrNull()
@@ -1206,12 +1383,13 @@ object ImapSmtpMailEngine {
                 else -> null
             },
             contextualActionSubtitle = when {
-                otpInfo != null -> "Valid ${otpInfo.validityLabel} · Auto-trash after expiry"
+                otpInfo != null -> "Valid ${otpInfo.validityLabel}"
                 eventMeta.first != null -> eventMeta.second
                 else -> null
             },
             avatarColor = avatarPalette[colorIdx],
             serverUid = env.uid,
+            serverFolderName = serverFolderName,
             isSample = false,
             htmlBody = htmlBody,
             attachments = attachments,
