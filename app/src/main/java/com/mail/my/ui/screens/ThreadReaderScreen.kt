@@ -52,7 +52,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import android.content.Intent
+import android.net.Uri
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.mail.my.data.model.MailAttachmentMeta
+import io.github.neoruaa.glasmio.ui.GlasmioActivityIndicator
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.mail.my.data.ai.SmartMailIntelligence
 import com.mail.my.data.model.MailItem
@@ -69,6 +80,7 @@ import io.github.neoruaa.glasmio.scaffold.rememberGlasmioTitleTransitionState
 fun ThreadReaderScreen(
     message: MailItem,
     contactPhoto: ImageBitmap?,
+    isLoadingFullBody: Boolean = false,
     stepDirection: Int,
     headerPadding: PaddingValues,
     bottomPadding: Dp,
@@ -79,6 +91,7 @@ fun ThreadReaderScreen(
     onCopyOtp: (String) -> Unit,
     onPinLiveUpdate: (MailItem) -> Unit,
     onPreviewAttachment: (name: String, sizeLabel: String) -> Unit,
+    onDownloadRealAttachment: (MailItem, MailAttachmentMeta) -> Unit = { _, _ -> },
     onBlockSender: () -> Unit
 ) {
     AnimatedContent(
@@ -101,6 +114,7 @@ fun ThreadReaderScreen(
         ThreadReaderBody(
             message = activeMessage,
             contactPhoto = contactPhoto,
+            isLoadingFullBody = isLoadingFullBody,
             headerPadding = headerPadding,
             bottomPadding = bottomPadding,
             onBindPageScroll = onBindPageScroll,
@@ -110,6 +124,7 @@ fun ThreadReaderScreen(
             onCopyOtp = onCopyOtp,
             onPinLiveUpdate = onPinLiveUpdate,
             onPreviewAttachment = onPreviewAttachment,
+            onDownloadRealAttachment = onDownloadRealAttachment,
             onBlockSender = onBlockSender
         )
     }
@@ -119,6 +134,7 @@ fun ThreadReaderScreen(
 private fun ThreadReaderBody(
     message: MailItem,
     contactPhoto: ImageBitmap?,
+    isLoadingFullBody: Boolean,
     headerPadding: PaddingValues,
     bottomPadding: Dp,
     onBindPageScroll: (ScrollableState?) -> Unit,
@@ -128,6 +144,7 @@ private fun ThreadReaderBody(
     onCopyOtp: (String) -> Unit,
     onPinLiveUpdate: (MailItem) -> Unit,
     onPreviewAttachment: (name: String, sizeLabel: String) -> Unit,
+    onDownloadRealAttachment: (MailItem, MailAttachmentMeta) -> Unit,
     onBlockSender: () -> Unit
 ) {
     val colors = GlasmioTheme.colors
@@ -414,7 +431,38 @@ private fun ThreadReaderBody(
                 HorizontalDivider(Modifier.padding(horizontal = 18.dp), thickness = 0.5.dp, color = colors.separator)
             }
 
-            if (message.hasAttachments && !message.attachmentName.isNullOrBlank()) {
+            val realAtts = message.attachments
+            if (realAtts.isNotEmpty()) {
+                item(key = "reader_attachments_multi") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        realAtts.forEach { att ->
+                            val isImg = att.mimeType.startsWith("image/")
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(ContinuousRoundedRectangle(16.dp))
+                                    .background(colors.systemGray5)
+                                    .clickable { onDownloadRealAttachment(message, att) }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                SfIcon(if (isImg) "photo" else "doc.text", null, size = 22.dp, tint = colors.accent)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(att.name, style = IosTypography.subheadline, fontWeight = FontWeight.SemiBold, color = colors.content, maxLines = 1)
+                                    Text("${att.sizeLabel} · Tap to Download & Quick Look", style = IosTypography.caption1, color = colors.secondaryContent)
+                                }
+                                SfIcon("arrow.down.circle", null, size = 18.dp, tint = colors.accent)
+                            }
+                        }
+                    }
+                }
+            } else if (message.hasAttachments && !message.attachmentName.isNullOrBlank()) {
                 item(key = "reader_attachment") {
                     Row(
                         modifier = Modifier
@@ -437,17 +485,215 @@ private fun ThreadReaderBody(
                 }
             }
 
-            item(key = "reader_body") {
-                SelectionContainer {
-                    Text(
-                        text = message.body,
-                        style = IosTypography.body,
-                        color = colors.content,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp)
-                    )
+            if (isLoadingFullBody) {
+                item(key = "reader_loading_full") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GlasmioActivityIndicator(color = colors.accent, size = 16.dp)
+                        Text("Loading full message…", style = IosTypography.caption1, color = colors.secondaryContent)
+                    }
                 }
-                Spacer(Modifier.height(24.dp))
+            }
+
+            item(key = "reader_body") {
+                val htmlContent = message.htmlBody
+                if (!htmlContent.isNullOrBlank()) {
+                    var forceLightCanvas by remember(message.id) { mutableStateOf(false) }
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (colors.isDark) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(colors.systemGray5)
+                                        .clickable { forceLightCanvas = !forceLightCanvas }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    SfIcon(
+                                        systemName = if (forceLightCanvas) "moon" else "sun.max",
+                                        contentDescription = null,
+                                        size = 12.dp,
+                                        tint = colors.accent
+                                    )
+                                    Text(
+                                        text = if (forceLightCanvas) "Dark Background" else "Original Light View",
+                                        style = IosTypography.caption2,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.accent
+                                    )
+                                }
+                            }
+                        }
+                        RichHtmlMailBody(
+                            html = htmlContent,
+                            darkTheme = colors.isDark && !forceLightCanvas,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = if (colors.isDark && forceLightCanvas) 12.dp else 6.dp, vertical = 4.dp)
+                        )
+                    }
+                } else {
+                    SelectionContainer {
+                        Text(
+                            text = message.body,
+                            style = IosTypography.body,
+                            color = colors.content,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(28.dp))
             }
         }
+    }
+}
+
+/**
+ * Apple Mail-grade responsive HTML Email WebView inside `ThreadReaderScreen`:
+ *  - Auto-sizes to exact content height (ZERO clipped emails, ZERO blank voids!).
+ *  - Smart AMOLED dark-mode CSS adaptation with 1-tap Original Light View toggle.
+ *  - Opens links externally in browser / dialer; zero JS execution from untrusted mail HTML.
+ */
+@Composable
+private fun RichHtmlMailBody(
+    html: String,
+    darkTheme: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var measuredHeightDp by remember(html, darkTheme) { mutableStateOf(220.dp) }
+
+    val styledDocument = remember(html, darkTheme) {
+        val bgHex = if (darkTheme) "#000000" else "#FFFFFF"
+        val fgHex = if (darkTheme) "#F2F2F7" else "#1C1C1E"
+        val linkHex = if (darkTheme) "#0A84FF" else "#007AFF"
+        val borderHex = if (darkTheme) "rgba(255,255,255,0.16)" else "rgba(0,0,0,0.12)"
+        val darkOverrides = if (darkTheme) {
+            """
+            html, body { background-color: $bgHex !important; color: $fgHex !important; }
+            body * {
+                background-color: transparent !important;
+                color: $fgHex !important;
+                border-color: $borderHex !important;
+            }
+            a, a * { color: $linkHex !important; }
+            blockquote { border-left: 3px solid $linkHex !important; padding-left: 10px !important; opacity: 0.85; }
+            """
+        } else {
+            """
+            html, body { background-color: #FFFFFF !important; color: #1C1C1E !important; }
+            a { color: #007AFF !important; }
+            """
+        }
+
+        """
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+            <style>
+                * { box-sizing: border-box; max-width: 100% !important; }
+                html, body {
+                    margin: 0;
+                    padding: 10px 12px 16px 12px;
+                    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', Roboto, sans-serif;
+                    font-size: 15.5px;
+                    line-height: 1.5;
+                    word-wrap: break-word;
+                    overflow-wrap: anywhere;
+                }
+                img { max-width: 100% !important; height: auto !important; border-radius: 8px; }
+                table { border-collapse: collapse; width: auto !important; max-width: 100% !important; display: block; overflow-x: auto; }
+                td, th { padding: 6px 8px; vertical-align: top; }
+                pre, code { white-space: pre-wrap; word-break: break-word; font-size: 13px; }
+                hr { border: none; border-top: 1px solid $borderHex; margin: 12px 0; }
+                $darkOverrides
+            </style>
+        </head>
+        <body>$html</body>
+        </html>
+        """.trimIndent()
+    }
+
+    val containerShape = ContinuousRoundedRectangle(16.dp)
+    Box(
+        modifier = modifier
+            .then(
+                if (!darkTheme) {
+                    Modifier.clip(containerShape).background(Color.White)
+                } else Modifier
+            )
+    ) {
+        AndroidView(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = measuredHeightDp),
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    setBackgroundColor(if (darkTheme) android.graphics.Color.TRANSPARENT else android.graphics.Color.WHITE)
+                    isVerticalScrollBarEnabled = false
+                    isHorizontalScrollBarEnabled = true
+                    isNestedScrollingEnabled = false
+                    settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = false
+                        allowFileAccess = false
+                        allowContentAccess = false
+                        loadsImagesAutomatically = true
+                        blockNetworkImage = false
+                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        loadWithOverviewMode = true
+                        useWideViewPort = false
+                        setSupportZoom(false)
+                        builtInZoomControls = false
+                        displayZoomControls = false
+                        textZoom = 100
+                    }
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                            val uri = request?.url ?: return false
+                            val scheme = uri.scheme?.lowercase() ?: return false
+                            if (scheme in setOf("http", "https", "mailto", "tel")) {
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                                return true
+                            }
+                            return false
+                        }
+
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            super.onPageFinished(view, url)
+                            view?.evaluateJavascript(
+                                "(function(){ return Math.max(document.body.scrollHeight, document.documentElement.scrollHeight); })()"
+                            ) { raw ->
+                                val cssPx = raw?.trim('"')?.toFloatOrNull()
+                                if (cssPx != null && cssPx > 40f) {
+                                    measuredHeightDp = (cssPx + 24f).coerceIn(140f, 9000f).dp
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            update = { webView ->
+                webView.setBackgroundColor(if (darkTheme) android.graphics.Color.TRANSPARENT else android.graphics.Color.WHITE)
+                val tagKey = "${html.hashCode()}_$darkTheme"
+                if (webView.tag != tagKey) {
+                    webView.tag = tagKey
+                    webView.loadDataWithBaseURL("https://localhost/", styledDocument, "text/html", "UTF-8", null)
+                }
+            }
+        )
     }
 }

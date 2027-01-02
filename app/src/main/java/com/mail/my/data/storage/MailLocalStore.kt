@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.toArgb
 import com.mail.my.data.model.LiveUpdateKind
 import com.mail.my.data.model.LiveUpdatePreferences
 import com.mail.my.data.model.MailAccount
+import com.mail.my.data.model.MailAttachmentMeta
 import com.mail.my.data.model.MailCategory
 import com.mail.my.data.model.MailItem
 import com.mail.my.data.model.ThemeMode
@@ -37,7 +38,7 @@ object MailLocalStore {
     private const val KEY_VIPS_JSON = "vips_json"
     private const val KEY_LIVE_PREFS_JSON = "live_prefs_json"
     private const val KEY_PWD_PREFIX = "enc_pwd_"
-    private const val MESSAGES_FILE = "cached_messages_v2.json"
+    private const val MESSAGES_FILE = "cached_messages_v3.json"
     private const val CRASH_FILE = "last_crash_v2.txt"
 
     private fun prefs(context: Context) =
@@ -229,6 +230,22 @@ object MailLocalStore {
                         if (m.reminderLabel != null) put("rem", m.reminderLabel)
                         put("col", m.avatarColor.toArgb())
                         put("uid", m.serverUid)
+                        if (!m.htmlBody.isNullOrBlank()) put("html", m.htmlBody.take(120_000))
+                        put("full", m.fullBodyLoaded)
+                        if (m.attachments.isNotEmpty()) {
+                            val attArr = JSONArray()
+                            m.attachments.forEach { a ->
+                                attArr.put(
+                                    JSONObject()
+                                        .put("p", a.partId)
+                                        .put("n", a.name)
+                                        .put("m", a.mimeType)
+                                        .put("s", a.sizeLabel)
+                                        .put("e", a.encoding)
+                                )
+                            }
+                            put("atts", attArr)
+                        }
                     }
                 )
             }
@@ -282,7 +299,26 @@ object MailLocalStore {
                     reminderLabel = o.optString("rem", "").takeIf { it.isNotBlank() },
                     avatarColor = Color(o.optInt("col", 0xFF007AFF.toInt())),
                     serverUid = o.optLong("uid", -1L),
-                    isSample = false
+                    isSample = false,
+                    htmlBody = o.optString("html", "").takeIf { it.isNotBlank() },
+                    attachments = buildList {
+                        val attArr = o.optJSONArray("atts")
+                        if (attArr != null) {
+                            for (j in 0 until attArr.length()) {
+                                val ao = attArr.optJSONObject(j) ?: continue
+                                add(
+                                    MailAttachmentMeta(
+                                        partId = ao.optString("p", "2"),
+                                        name = ao.optString("n", "Attachment"),
+                                        mimeType = ao.optString("m", "application/octet-stream"),
+                                        sizeLabel = ao.optString("s", "File"),
+                                        encoding = ao.optString("e", "base64")
+                                    )
+                                )
+                            }
+                        }
+                    },
+                    fullBodyLoaded = o.optBoolean("full", false)
                 )
             }
         }.getOrDefault(emptyList())

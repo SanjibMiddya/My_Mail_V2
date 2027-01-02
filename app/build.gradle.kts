@@ -18,8 +18,8 @@ android {
         applicationId = "com.mail.my"
         minSdk = 31
         targetSdk = 37
-        versionCode = 350
-        versionName = "3.4.0-stable-login"
+        versionCode = 355
+        versionName = "3.5.0-rich-reader"
     }
 
     signingConfigs {

@@ -163,6 +163,15 @@ data class DraftSnapshot(
 )
 
 @Immutable
+data class MailAttachmentMeta(
+    val partId: String,
+    val name: String,
+    val mimeType: String = "application/octet-stream",
+    val sizeLabel: String = "File",
+    val encoding: String = "base64"
+)
+
+@Immutable
 data class MailItem(
     val id: String,
     val accountId: String,
@@ -197,7 +206,10 @@ data class MailItem(
     val reminderLabel: String? = null,
     val avatarColor: Color = Color(0xFF007AFF),
     val serverUid: Long = -1L,
-    val isSample: Boolean = false
+    val isSample: Boolean = false,
+    val htmlBody: String? = null,
+    val attachments: List<MailAttachmentMeta> = emptyList(),
+    val fullBodyLoaded: Boolean = false
 ) {
     val initials: String
         get() = senderName

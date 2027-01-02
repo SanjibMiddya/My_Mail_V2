@@ -437,6 +437,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
     var pendingCaptureFile by remember { mutableStateOf<File?>(null) }
     var readerReplyMenuOpen by remember { mutableStateOf(false) }
     var activeReaderMessageId by remember { mutableStateOf<String?>(null) }
+    var loadingFullReaderBody by remember { mutableStateOf(false) }
     var readerStepDirection by remember { mutableIntStateOf(1) }
     var docPreviewRequest by remember { mutableStateOf<DocumentPreviewRequest?>(null) }
     var contactPosterSender by remember { mutableStateOf<MailItem?>(null) }
@@ -914,6 +915,40 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
     LaunchedEffect(Unit) {
         if (accounts.any { it.isLiveConnected }) {
             syncLiveAccounts(false)
+        }
+    }
+
+    // On-demand full HTML + inline `cid:` images loader whenever a real IMAP email is opened in Reader!
+    LaunchedEffect(activeReaderMessageId) {
+        val targetId = activeReaderMessageId ?: return@LaunchedEffect
+        val msg = messages.firstOrNull { it.id == targetId } ?: return@LaunchedEffect
+        if (msg.isSample || msg.serverUid <= 0L || msg.fullBodyLoaded) {
+            loadingFullReaderBody = false
+            return@LaunchedEffect
+        }
+        val acc = accounts.firstOrNull { it.id == msg.accountId && it.isLiveConnected } ?: return@LaunchedEffect
+        val pwd = MailLocalStore.getAccountPassword(context, acc.id) ?: return@LaunchedEffect
+        loadingFullReaderBody = true
+        try {
+            val res = ImapSmtpMailEngine.fetchFullMessage(acc, pwd, msg.serverUid)
+            res.onSuccess { full ->
+                messages = messages.map { m ->
+                    if (m.id == targetId) {
+                        m.copy(
+                            body = full.plainBody,
+                            htmlBody = full.htmlBody,
+                            snippet = full.snippet,
+                            attachments = full.attachments,
+                            hasAttachments = full.attachments.isNotEmpty(),
+                            attachmentName = full.attachments.firstOrNull()?.name ?: m.attachmentName,
+                            attachmentSizeLabel = full.attachments.firstOrNull()?.sizeLabel ?: m.attachmentSizeLabel,
+                            fullBodyLoaded = true
+                        )
+                    } else m
+                }
+            }
+        } finally {
+            loadingFullReaderBody = false
         }
     }
     val openReader: (MailItem) -> Unit = { msg ->
@@ -1703,6 +1738,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                             ThreadReaderScreen(
                                                                 message = msg,
                                                                 contactPhoto = contactPhotoMap[msg.senderEmail.lowercase()],
+                                                                isLoadingFullBody = loadingFullReaderBody,
                                                                 stepDirection = readerStepDirection,
                                                                 headerPadding = currentHeaderPadding,
                                                                 bottomPadding = 90.dp + extraDraftSpace,
@@ -1726,6 +1762,28 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                                 onPinLiveUpdate = { m -> startSmartLiveUpdate(m) },
                                                                 onPreviewAttachment = { fileName, sz ->
                                                                     docPreviewRequest = DocumentPreviewRequest(fileName, sz, null, isOwnAttachment = false)
+                                                                },
+                                                                onDownloadRealAttachment = { targetMsg, attMeta ->
+                                                                    val acc = accounts.firstOrNull { it.id == targetMsg.accountId && it.isLiveConnected }
+                                                                    val pwd = acc?.let { MailLocalStore.getAccountPassword(context, it.id) }
+                                                                    if (acc != null && !pwd.isNullOrBlank() && targetMsg.serverUid > 0L) {
+                                                                        toastHost.show("Downloading ${attMeta.name}", icon = { SfIcon("arrow.down.circle", null, tint = colors.accent) })
+                                                                        scope.launch {
+                                                                            val res = ImapSmtpMailEngine.downloadAttachment(context, acc, pwd, targetMsg.serverUid, attMeta)
+                                                                            res.onSuccess { file ->
+                                                                                docPreviewRequest = DocumentPreviewRequest(
+                                                                                    name = attMeta.name,
+                                                                                    sizeLabel = attMeta.sizeLabel,
+                                                                                    uriString = Uri.fromFile(file).toString(),
+                                                                                    isOwnAttachment = false
+                                                                                )
+                                                                            }.onFailure { err ->
+                                                                                toastHost.show("Download Failed", err.message, icon = { SfIcon("nosign", null, tint = colors.destructive) })
+                                                                            }
+                                                                        }
+                                                                    } else {
+                                                                        docPreviewRequest = DocumentPreviewRequest(attMeta.name, attMeta.sizeLabel, null, isOwnAttachment = false)
+                                                                    }
                                                                 },
                                                                 onBlockSender = {
                                                                     val nextBlock = !msg.isBlocked

@@ -8,6 +8,7 @@ import com.mail.my.data.ai.SmartMailIntelligence
 import com.mail.my.data.model.AttachmentDraft
 import com.mail.my.data.model.LiveUpdateKind
 import com.mail.my.data.model.MailAccount
+import com.mail.my.data.model.MailAttachmentMeta
 import com.mail.my.data.model.MailCategory
 import com.mail.my.data.model.MailItem
 import kotlinx.coroutines.Dispatchers
@@ -43,13 +44,19 @@ enum class MailServerFlag(val imapToken: String) {
     DELETED("\\Deleted")
 }
 
+data class FullMessagePayload(
+    val plainBody: String,
+    val htmlBody: String?,
+    val snippet: String,
+    val attachments: List<MailAttachmentMeta>
+)
+
 /**
- * Phase 2 100% Pure Kotlin Native Android TLS IMAP4rev1 + SMTP Engine:
- *  - Uses Android's native `javax.net.ssl.SSLSocketFactory` + `java.net.Socket` directly.
- *  - ZERO Jakarta Mail / Eclipse Angus Mail / ServiceLoader / EventQueue thread crashes!
- *  - Supports SSL/TLS (993/465) AND STARTTLS (143/587), IMAP LOGIN + AUTHENTICATE PLAIN,
- *    SMTP AUTH PLAIN + AUTH LOGIN, RFC 2047 headers, Quoted-Printable/Base64 MIME decoding,
- *    multipart attachments, server flag sync, and automatic OTP/Delivery/Ticket/Bank detection!
+ * Phase 2 Production Native Android TLS IMAP4rev1 + SMTP Engine (v3.5):
+ *  - Uses RFC 3501 `BODYSTRUCTURE` to fetch ONLY exact `text/plain` & `text/html` MIME sections
+ *    -> ZERO raw MIME boundaries, ZERO CSS/Outlook VML dumps, ZERO Base64 attachment garbage!
+ *  - On-demand `fetchFullMessage()` resolves full HTML + inline `cid:` images + real attachment metadata.
+ *  - On-demand `downloadAttachment()` fetches and decodes real PDFs/images/docs directly into Quick Look!
  */
 object ImapSmtpMailEngine {
 
@@ -93,10 +100,6 @@ object ImapSmtpMailEngine {
         }
     }
 
-    // -------------------------------------------------------------------------
-    // Public Phase 2 API
-    // -------------------------------------------------------------------------
-
     suspend fun verifyConnection(
         email: String,
         password: String,
@@ -122,7 +125,7 @@ object ImapSmtpMailEngine {
         account: MailAccount,
         password: String,
         vipEmails: Set<String>,
-        maxMessages: Int = 35
+        maxMessages: Int = 30
     ): Result<List<MailItem>> = withContext(Dispatchers.IO) {
         try {
             val host = account.imapHost.ifBlank { presetForProvider(account.provider, account.email).imapHost }
@@ -133,10 +136,73 @@ object ImapSmtpMailEngine {
                 val total = client.selectInbox()
                 if (total > 0) {
                     val start = (total - maxMessages + 1).coerceAtLeast(1)
-                    val rawMessages = client.fetchRange(start, total)
-                    for (raw in rawMessages.sortedByDescending { it.uid }) {
+                    val envelopes = client.fetchHeadersAndStructure(start, total)
+                        .sortedByDescending { it.uid }
+
+                    for (env in envelopes) {
                         runCatching {
-                            synced += mapRawToMailItem(account, "Inbox", raw, vipEmails)
+                            val parts = parseBodyStructure(env.bodyStructure)
+                            val plainPart = parts.firstOrNull { !it.isAttachment && it.mimeType == "text/plain" }
+                            val htmlPart = parts.firstOrNull { !it.isAttachment && it.mimeType == "text/html" }
+                            val attachments = parts.filter { it.isAttachment }.map { p ->
+                                MailAttachmentMeta(
+                                    partId = p.sectionId,
+                                    name = p.filename ?: "Attachment",
+                                    mimeType = p.mimeType,
+                                    sizeLabel = formatByteSize(p.sizeBytes),
+                                    encoding = p.encoding
+                                )
+                            }
+
+                            var plainBody = ""
+                            var htmlBody: String? = null
+                            var loadedFull = false
+
+                            if (plainPart != null || htmlPart != null) {
+                                if (plainPart != null) {
+                                    val rawP = client.fetchUidSection(env.uid, plainPart.sectionId, maxBytes = 65_536)
+                                    if (!rawP.isNullOrBlank()) {
+                                        plainBody = sanitizePlainText(decodeMimeText(rawP, plainPart.encoding, plainPart.charset))
+                                    }
+                                }
+                                if (htmlPart != null) {
+                                    val rawH = client.fetchUidSection(env.uid, htmlPart.sectionId, maxBytes = 196_608)
+                                    if (!rawH.isNullOrBlank()) {
+                                        val decodedH = decodeMimeText(rawH, htmlPart.encoding, htmlPart.charset)
+                                        if (decodedH.isNotBlank()) {
+                                            htmlBody = sanitizeHtmlForViewer(decodedH)
+                                            if (plainBody.isBlank()) {
+                                                plainBody = sanitizePlainText(stripHtmlToPlain(decodedH))
+                                            }
+                                            loadedFull = !decodedH.contains("cid:", ignoreCase = true)
+                                        }
+                                    }
+                                } else if (plainBody.isNotBlank()) {
+                                    loadedFull = true
+                                }
+                            } else {
+                                val rawText = client.fetchUidSection(env.uid, "TEXT", maxBytes = 98_304).orEmpty()
+                                val hdrs = parseHeaders(env.headerBlock)
+                                val parsed = parseRecursiveMimeFallback(
+                                    rawBody = rawText,
+                                    contentType = hdrs["content-type"].orEmpty(),
+                                    transferEncoding = hdrs["content-transfer-encoding"].orEmpty()
+                                )
+                                plainBody = parsed.plainBody
+                                htmlBody = parsed.htmlBody
+                                loadedFull = true
+                            }
+
+                            synced += buildMailItem(
+                                account = account,
+                                folderName = "Inbox",
+                                env = env,
+                                plainBody = plainBody,
+                                htmlBody = htmlBody,
+                                attachments = attachments,
+                                fullBodyLoaded = loadedFull,
+                                vipEmails = vipEmails
+                            )
                         }
                     }
                 }
@@ -145,6 +211,121 @@ object ImapSmtpMailEngine {
                 client.closeQuietly()
             }
             Result.success(synced)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun fetchFullMessage(
+        account: MailAccount,
+        password: String,
+        serverUid: Long
+    ): Result<FullMessagePayload> = withContext(Dispatchers.IO) {
+        try {
+            val host = account.imapHost.ifBlank { presetForProvider(account.provider, account.email).imapHost }
+            val client = NativeImapClient(host, account.imapPort)
+            try {
+                client.connectAndLogin(account.email, password)
+                client.selectInbox(readOnly = true)
+                val env = client.fetchSingleHeaderAndStructure(serverUid)
+                    ?: throw IOException("Message UID $serverUid not found on server")
+                val parts = parseBodyStructure(env.bodyStructure)
+
+                val plainPart = parts.firstOrNull { !it.isAttachment && it.mimeType == "text/plain" }
+                val htmlPart = parts.firstOrNull { !it.isAttachment && it.mimeType == "text/html" }
+                val inlineImages = parts.filter { !it.contentId.isNullOrBlank() && it.mimeType.startsWith("image/") && it.sizeBytes <= 384_000L }.take(6)
+                val attachments = parts.filter { it.isAttachment }.map { p ->
+                    MailAttachmentMeta(
+                        partId = p.sectionId,
+                        name = p.filename ?: "Attachment",
+                        mimeType = p.mimeType,
+                        sizeLabel = formatByteSize(p.sizeBytes),
+                        encoding = p.encoding
+                    )
+                }
+
+                var plainBody = ""
+                var htmlBody: String? = null
+
+                if (plainPart != null) {
+                    val rawP = client.fetchUidSection(serverUid, plainPart.sectionId, maxBytes = 131_072)
+                    if (!rawP.isNullOrBlank()) {
+                        plainBody = sanitizePlainText(decodeMimeText(rawP, plainPart.encoding, plainPart.charset))
+                    }
+                }
+                if (htmlPart != null) {
+                    val rawH = client.fetchUidSection(serverUid, htmlPart.sectionId, maxBytes = 524_288)
+                    if (!rawH.isNullOrBlank()) {
+                        var decodedH = decodeMimeText(rawH, htmlPart.encoding, htmlPart.charset)
+                        if (decodedH.contains("cid:", ignoreCase = true) && inlineImages.isNotEmpty()) {
+                            for (img in inlineImages) {
+                                val cid = img.contentId ?: continue
+                                if (!decodedH.contains(cid, ignoreCase = true)) continue
+                                val rawImg = client.fetchUidSection(serverUid, img.sectionId, maxBytes = 384_000) ?: continue
+                                val imgBytes = decodeMimeBytes(rawImg, img.encoding)
+                                if (imgBytes.isNotEmpty()) {
+                                    val b64 = Base64.encodeToString(imgBytes, Base64.NO_WRAP)
+                                    val dataUri = "data:${img.mimeType};base64,$b64"
+                                    decodedH = decodedH.replace("cid:$cid", dataUri, ignoreCase = true)
+                                }
+                            }
+                        }
+                        htmlBody = sanitizeHtmlForViewer(decodedH)
+                        if (plainBody.isBlank()) {
+                            plainBody = sanitizePlainText(stripHtmlToPlain(decodedH))
+                        }
+                    }
+                }
+
+                if (plainBody.isBlank() && htmlBody.isNullOrBlank()) {
+                    val rawText = client.fetchUidSection(serverUid, "TEXT", maxBytes = 262_144).orEmpty()
+                    val hdrs = parseHeaders(env.headerBlock)
+                    val parsed = parseRecursiveMimeFallback(
+                        rawBody = rawText,
+                        contentType = hdrs["content-type"].orEmpty(),
+                        transferEncoding = hdrs["content-transfer-encoding"].orEmpty()
+                    )
+                    plainBody = parsed.plainBody
+                    htmlBody = parsed.htmlBody
+                }
+
+                client.logout()
+                val finalPlain = plainBody.trim().ifBlank { "(No text content)" }
+                val snippet = finalPlain.replace(Regex("\\s+"), " ").take(140)
+                Result.success(FullMessagePayload(finalPlain, htmlBody, snippet, attachments))
+            } finally {
+                client.closeQuietly()
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun downloadAttachment(
+        context: Context,
+        account: MailAccount,
+        password: String,
+        serverUid: Long,
+        meta: MailAttachmentMeta
+    ): Result<File> = withContext(Dispatchers.IO) {
+        try {
+            val host = account.imapHost.ifBlank { presetForProvider(account.provider, account.email).imapHost }
+            val client = NativeImapClient(host, account.imapPort)
+            try {
+                client.connectAndLogin(account.email, password)
+                client.selectInbox(readOnly = true)
+                val raw = client.fetchUidSection(serverUid, meta.partId, maxBytes = 10 * 1024 * 1024)
+                    ?: throw IOException("Attachment data not found")
+                val bytes = decodeMimeBytes(raw, meta.encoding)
+                client.logout()
+                val dir = File(context.cacheDir, "mail_attachments").apply { mkdirs() }
+                val safeName = meta.name.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "attachment_$serverUid" }
+                val outFile = File(dir, "${serverUid}_$safeName")
+                outFile.writeBytes(bytes)
+                Result.success(outFile)
+            } finally {
+                client.closeQuietly()
+            }
         } catch (t: Throwable) {
             Result.failure(t)
         }
@@ -204,21 +385,17 @@ object ImapSmtpMailEngine {
         }
     }
 
-    // -------------------------------------------------------------------------
-    // Native Android TLS Socket Helper (SNI + TLSv1.2/1.3)
-    // -------------------------------------------------------------------------
-
     private fun openPlainSocket(host: String, port: Int): Socket {
         val s = Socket()
         s.connect(InetSocketAddress(host, port), 15_000)
-        s.soTimeout = 18_000
+        s.soTimeout = 22_000
         return s
     }
 
     private fun upgradeToTls(rawSocket: Socket, host: String, port: Int): SSLSocket {
         val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
         val ssl = factory.createSocket(rawSocket, host, port, true) as SSLSocket
-        ssl.soTimeout = 18_000
+        ssl.soTimeout = 22_000
         val supported = ssl.supportedProtocols.orEmpty().toSet()
         val preferred = listOf("TLSv1.3", "TLSv1.2").filter { it in supported }
         if (preferred.isNotEmpty()) {
@@ -233,16 +410,12 @@ object ImapSmtpMailEngine {
         return ssl
     }
 
-    // -------------------------------------------------------------------------
-    // Pure Kotlin RFC 3501 IMAP4rev1 Client
-    // -------------------------------------------------------------------------
-
-    private data class RawImapMessage(
+    private data class RawEnvelope(
         val uid: Long,
         val flags: String,
         val internalDate: String,
-        val headerBlock: String,
-        val bodySnippet: String
+        val bodyStructure: String,
+        val headerBlock: String
     )
 
     private class NativeImapClient(
@@ -258,29 +431,23 @@ object ImapSmtpMailEngine {
 
         private fun resetStreams(s: Socket) {
             socket = s
-            input = BufferedInputStream(s.getInputStream(), 16 * 1024)
+            input = BufferedInputStream(s.getInputStream(), 32 * 1024)
             output = BufferedOutputStream(s.getOutputStream(), 8 * 1024)
         }
 
         private fun readAsciiLine(): String {
             val inp = input ?: throw IOException("IMAP stream closed")
             val baos = ByteArrayOutputStream(128)
-            var prev = -1
             while (true) {
                 val b = inp.read()
                 if (b == -1) {
                     if (baos.size() == 0) throw IOException("Server closed IMAP connection unexpectedly")
                     break
                 }
-                if (b == '\n'.code) {
-                    break
-                }
-                if (b != '\r'.code) {
-                    baos.write(b)
-                }
-                prev = b
+                if (b == '\n'.code) break
+                if (b != '\r'.code) baos.write(b)
             }
-            return baos.toString(Charsets.UTF_8.name())
+            return baos.toString(Charsets.ISO_8859_1.name())
         }
 
         private fun readExactBytes(count: Int): ByteArray {
@@ -305,9 +472,7 @@ object ImapSmtpMailEngine {
             val lines = mutableListOf<String>()
             while (true) {
                 val line = readAsciiLine()
-                if (line.startsWith("$tag ")) {
-                    return line to lines
-                }
+                if (line.startsWith("$tag ")) return line to lines
                 lines += line
             }
         }
@@ -321,13 +486,8 @@ object ImapSmtpMailEngine {
         fun connectAndLogin(email: String, password: String) {
             val raw = openPlainSocket(host, port)
             val useDirectSsl = port != 143
-            if (useDirectSsl) {
-                resetStreams(upgradeToTls(raw, host, port))
-            } else {
-                resetStreams(raw)
-            }
+            if (useDirectSsl) resetStreams(upgradeToTls(raw, host, port)) else resetStreams(raw)
 
-            // Read server greeting (* OK ...)
             val greeting = readAsciiLine()
             if (!greeting.startsWith("* OK", ignoreCase = true) && !greeting.startsWith("* PREAUTH", ignoreCase = true)) {
                 throw IOException("Unexpected IMAP greeting: $greeting")
@@ -343,7 +503,6 @@ object ImapSmtpMailEngine {
                 resetStreams(upgradeToTls(raw, host, port))
             }
 
-            // Primary: IMAP LOGIN (with safe synchronizing literal if password has special chars)
             val loginTag = nextTag()
             val loginResult = if (needsLiteral(email) || needsLiteral(password)) {
                 val userBytes = email.toByteArray(Charsets.UTF_8)
@@ -363,11 +522,8 @@ object ImapSmtpMailEngine {
                 readUntilTag(loginTag).first
             }
 
-            if (loginResult.startsWith("$loginTag OK", ignoreCase = true)) {
-                return
-            }
+            if (loginResult.startsWith("$loginTag OK", ignoreCase = true)) return
 
-            // Fallback: AUTHENTICATE PLAIN (for servers requiring SASL PLAIN)
             val authTag = nextTag()
             val plainPayload = "\u0000$email\u0000$password".toByteArray(Charsets.UTF_8)
             val b64 = Base64.encodeToString(plainPayload, Base64.NO_WRAP)
@@ -376,9 +532,7 @@ object ImapSmtpMailEngine {
             if (challenge.startsWith("+")) {
                 sendRaw("$b64\r\n")
                 val (authStatus, _) = readUntilTag(authTag)
-                if (authStatus.startsWith("$authTag OK", ignoreCase = true)) {
-                    return
-                }
+                if (authStatus.startsWith("$authTag OK", ignoreCase = true)) return
                 val cleanErr = authStatus.removePrefix(authTag).trim()
                 throw IOException(cleanErr.ifBlank { "Invalid username or password" })
             }
@@ -403,30 +557,41 @@ object ImapSmtpMailEngine {
             return exists
         }
 
-        fun fetchRange(start: Int, end: Int): List<RawImapMessage> {
+        fun fetchHeadersAndStructure(start: Int, end: Int): List<RawEnvelope> {
             val tag = nextTag()
-            val cmd = "$tag FETCH $start:$end (UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE LIST-UNSUBSCRIBE CONTENT-TYPE)] BODY.PEEK[TEXT]<0.16384>)\r\n"
+            val cmd = "$tag FETCH $start:$end (UID FLAGS INTERNALDATE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE LIST-UNSUBSCRIBE CONTENT-TYPE CONTENT-TRANSFER-ENCODING)])\r\n"
             sendRaw(cmd)
+            return readEnvelopesUntilTag(tag)
+        }
 
-            val results = mutableListOf<RawImapMessage>()
+        fun fetchSingleHeaderAndStructure(uid: Long): RawEnvelope? {
+            val tag = nextTag()
+            val cmd = "$tag UID FETCH $uid (UID FLAGS INTERNALDATE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE LIST-UNSUBSCRIBE CONTENT-TYPE CONTENT-TRANSFER-ENCODING)])\r\n"
+            sendRaw(cmd)
+            return readEnvelopesUntilTag(tag).firstOrNull()
+        }
+
+        private fun readEnvelopesUntilTag(tag: String): List<RawEnvelope> {
+            val results = mutableListOf<RawEnvelope>()
             val literalSizeRe = Regex("""\{(\d+)\}\s*$""")
 
             var curUid = -1L
             var curFlags = ""
             var curDate = ""
+            var curMetaLines = StringBuilder()
             var curHeader = ""
-            var curBody = ""
             var inFetch = false
 
             fun flushCurrent() {
                 if (inFetch && curUid > 0L) {
-                    results += RawImapMessage(curUid, curFlags, curDate, curHeader, curBody)
+                    val bs = extractBodyStructureExpr(curMetaLines.toString())
+                    results += RawEnvelope(curUid, curFlags, curDate, bs, curHeader)
                 }
                 curUid = -1L
                 curFlags = ""
                 curDate = ""
+                curMetaLines = StringBuilder()
                 curHeader = ""
-                curBody = ""
                 inFetch = false
             }
 
@@ -436,30 +601,25 @@ object ImapSmtpMailEngine {
                     flushCurrent()
                     break
                 }
-
                 if (line.startsWith("* ") && line.contains(" FETCH ", ignoreCase = true)) {
                     flushCurrent()
                     inFetch = true
                 }
-
                 if (inFetch) {
-                    parseFetchMeta(line)?.let { (u, f, d) ->
-                        if (u > 0L) curUid = u
-                        if (f.isNotEmpty()) curFlags = f
-                        if (d.isNotEmpty()) curDate = d
-                    }
+                    curMetaLines.append(line).append(' ')
+                    Regex("""\bUID\s+(\d+)""", RegexOption.IGNORE_CASE).find(line)?.groupValues?.getOrNull(1)?.toLongOrNull()?.let { curUid = it }
+                    Regex("""\bFLAGS\s*\(([^)]*)\)""", RegexOption.IGNORE_CASE).find(line)?.groupValues?.getOrNull(1)?.let { curFlags = it }
+                    Regex("""\bINTERNALDATE\s+"([^"]+)"""", RegexOption.IGNORE_CASE).find(line)?.groupValues?.getOrNull(1)?.let { curDate = it }
 
                     val litMatch = literalSizeRe.find(line)
                     if (litMatch != null) {
                         val size = litMatch.groupValues[1].toIntOrNull() ?: 0
                         val bytes = if (size > 0) readExactBytes(size) else ByteArray(0)
                         val text = String(bytes, Charsets.UTF_8)
-                        val upper = line.uppercase(Locale.US)
-                        when {
-                            upper.contains("HEADER.FIELDS") -> curHeader = text
-                            upper.contains("[TEXT]") -> curBody = text
-                            curHeader.isEmpty() -> curHeader = text
-                            else -> curBody = text
+                        if (line.contains("HEADER.FIELDS", ignoreCase = true)) {
+                            curHeader = text
+                        } else {
+                            curMetaLines.append('"').append(text.replace("\"", "")).append("\" ")
                         }
                     }
                 }
@@ -467,12 +627,23 @@ object ImapSmtpMailEngine {
             return results
         }
 
-        private fun parseFetchMeta(line: String): Triple<Long, String, String>? {
-            val uid = Regex("""\bUID\s+(\d+)""", RegexOption.IGNORE_CASE).find(line)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: -1L
-            val flags = Regex("""\bFLAGS\s*\(([^)]*)\)""", RegexOption.IGNORE_CASE).find(line)?.groupValues?.getOrNull(1) ?: ""
-            val date = Regex("""\bINTERNALDATE\s+"([^"]+)"""", RegexOption.IGNORE_CASE).find(line)?.groupValues?.getOrNull(1) ?: ""
-            if (uid <= 0L && flags.isEmpty() && date.isEmpty()) return null
-            return Triple(uid, flags, date)
+        fun fetchUidSection(uid: Long, section: String, maxBytes: Int): String? {
+            val tag = nextTag()
+            val cmd = "$tag UID FETCH $uid (BODY.PEEK[$section]<0.$maxBytes>)\r\n"
+            sendRaw(cmd)
+            val literalSizeRe = Regex("""\{(\d+)\}\s*$""")
+            var payload: String? = null
+            while (true) {
+                val line = readAsciiLine()
+                if (line.startsWith("$tag ")) break
+                val litMatch = literalSizeRe.find(line)
+                if (litMatch != null) {
+                    val size = litMatch.groupValues[1].toIntOrNull() ?: 0
+                    val bytes = if (size > 0) readExactBytes(size) else ByteArray(0)
+                    payload = String(bytes, Charsets.ISO_8859_1)
+                }
+            }
+            return payload
         }
 
         fun setUidFlag(uid: Long, flagToken: String, add: Boolean) {
@@ -498,9 +669,175 @@ object ImapSmtpMailEngine {
         }
     }
 
-    // -------------------------------------------------------------------------
-    // Pure Kotlin RFC 5321 SMTP Client (SSL 465 + STARTTLS 587)
-    // -------------------------------------------------------------------------
+    private data class MimePartSpec(
+        val sectionId: String,
+        val mimeType: String,
+        val charset: String,
+        val encoding: String,
+        val sizeBytes: Long,
+        val contentId: String?,
+        val filename: String?,
+        val isAttachment: Boolean
+    )
+
+    private sealed interface SExpr {
+        data class Str(val value: String?) : SExpr
+        data class Lst(val items: List<SExpr>) : SExpr
+    }
+
+    private fun extractBodyStructureExpr(meta: String): String {
+        val idx = meta.indexOf("BODYSTRUCTURE", ignoreCase = true)
+        if (idx < 0) return ""
+        val start = meta.indexOf('(', idx)
+        if (start < 0) return ""
+        var depth = 0
+        var inQuote = false
+        var esc = false
+        for (i in start until meta.length) {
+            val ch = meta[i]
+            if (inQuote) {
+                if (esc) esc = false
+                else if (ch == '\\') esc = true
+                else if (ch == '"') inQuote = false
+            } else {
+                when (ch) {
+                    '"' -> inQuote = true
+                    '(' -> depth++
+                    ')' -> {
+                        depth--
+                        if (depth == 0) return meta.substring(start, i + 1)
+                    }
+                }
+            }
+        }
+        return ""
+    }
+
+    private fun parseBodyStructure(expr: String): List<MimePartSpec> {
+        if (expr.isBlank()) return emptyList()
+        var pos = 0
+        val n = expr.length
+
+        fun skipWs() {
+            while (pos < n && expr[pos].isWhitespace()) pos++
+        }
+
+        fun readExpr(): SExpr? {
+            skipWs()
+            if (pos >= n) return null
+            return when (expr[pos]) {
+                '(' -> {
+                    pos++
+                    val list = mutableListOf<SExpr>()
+                    while (pos < n) {
+                        skipWs()
+                        if (pos < n && expr[pos] == ')') {
+                            pos++
+                            break
+                        }
+                        val child = readExpr() ?: break
+                        list += child
+                    }
+                    SExpr.Lst(list)
+                }
+                '"' -> {
+                    pos++
+                    val sb = StringBuilder()
+                    while (pos < n) {
+                        val c = expr[pos++]
+                        if (c == '\\' && pos < n) sb.append(expr[pos++])
+                        else if (c == '"') break
+                        else sb.append(c)
+                    }
+                    SExpr.Str(sb.toString())
+                }
+                else -> {
+                    val start = pos
+                    while (pos < n && !expr[pos].isWhitespace() && expr[pos] != '(' && expr[pos] != ')') pos++
+                    val tok = expr.substring(start, pos)
+                    if (tok.equals("NIL", ignoreCase = true)) SExpr.Str(null) else SExpr.Str(tok)
+                }
+            }
+        }
+
+        val root = readExpr() as? SExpr.Lst ?: return emptyList()
+        val out = mutableListOf<MimePartSpec>()
+
+        fun extractParamsMap(node: SExpr?): Map<String, String> {
+            val lst = (node as? SExpr.Lst)?.items ?: return emptyMap()
+            val map = LinkedHashMap<String, String>()
+            var i = 0
+            while (i + 1 < lst.size) {
+                val k = (lst[i] as? SExpr.Str)?.value?.lowercase(Locale.US)
+                val v = (lst[i + 1] as? SExpr.Str)?.value
+                if (!k.isNullOrBlank() && v != null) map[k] = v
+                i += 2
+            }
+            return map
+        }
+
+        fun walk(node: SExpr.Lst, prefix: String) {
+            val items = node.items
+            if (items.isEmpty()) return
+            if (items[0] is SExpr.Lst) {
+                var partIndex = 0
+                for (child in items) {
+                    if (child is SExpr.Lst) {
+                        partIndex++
+                        val sec = if (prefix.isEmpty()) "$partIndex" else "$prefix.$partIndex"
+                        walk(child, sec)
+                    } else {
+                        break
+                    }
+                }
+                return
+            }
+
+            val type = (items.getOrNull(0) as? SExpr.Str)?.value?.lowercase(Locale.US) ?: return
+            val subtype = (items.getOrNull(1) as? SExpr.Str)?.value?.lowercase(Locale.US) ?: "plain"
+            val params = extractParamsMap(items.getOrNull(2))
+            val contentId = (items.getOrNull(3) as? SExpr.Str)?.value?.trim('<', '>')?.takeIf { it.isNotBlank() }
+            val encoding = (items.getOrNull(5) as? SExpr.Str)?.value?.lowercase(Locale.US) ?: "7bit"
+            val sizeBytes = (items.getOrNull(6) as? SExpr.Str)?.value?.toLongOrNull() ?: 0L
+
+            var disposition: String? = null
+            var dispFilename: String? = null
+            for (k in 7 until items.size) {
+                val cand = items[k] as? SExpr.Lst ?: continue
+                val dName = (cand.items.getOrNull(0) as? SExpr.Str)?.value?.lowercase(Locale.US)
+                if (dName == "attachment" || dName == "inline") {
+                    disposition = dName
+                    val dParams = extractParamsMap(cand.items.getOrNull(1))
+                    dispFilename = dParams["filename"] ?: dParams["filename*"]
+                    break
+                }
+            }
+
+            val rawFilename = dispFilename ?: params["name"]
+            val decodedFilename = rawFilename?.let { decodeRfc2047(it).trim() }?.takeIf { it.isNotBlank() }
+            val mimeType = "$type/$subtype"
+            val charset = params["charset"] ?: "UTF-8"
+            val section = prefix.ifEmpty { "1" }
+
+            val isInlineCidImage = type == "image" && contentId != null && disposition != "attachment"
+            val isAttachment = disposition == "attachment" ||
+                (decodedFilename != null && !isInlineCidImage && mimeType != "text/plain" && mimeType != "text/html")
+
+            out += MimePartSpec(
+                sectionId = section,
+                mimeType = mimeType,
+                charset = charset,
+                encoding = encoding,
+                sizeBytes = sizeBytes,
+                contentId = contentId,
+                filename = decodedFilename,
+                isAttachment = isAttachment
+            )
+        }
+
+        walk(root, "")
+        return out
+    }
 
     private class NativeSmtpClient(
         private val host: String,
@@ -555,11 +892,7 @@ object ImapSmtpMailEngine {
 
         fun connectAndAuth(email: String, password: String) {
             val raw = openPlainSocket(host, port)
-            if (useStartTls) {
-                resetStreams(raw)
-            } else {
-                resetStreams(upgradeToTls(raw, host, port))
-            }
+            if (useStartTls) resetStreams(raw) else resetStreams(upgradeToTls(raw, host, port))
 
             val (gCode, gMsg) = readReply()
             if (gCode !in 200..299) throw IOException("SMTP greeting failed: $gMsg")
@@ -575,7 +908,6 @@ object ImapSmtpMailEngine {
                 if (e2Code !in 200..299) throw IOException("Post-TLS EHLO failed: $e2Msg")
             }
 
-            // Try AUTH PLAIN first, fallback to AUTH LOGIN
             val plainB64 = Base64.encodeToString("\u0000$email\u0000$password".toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
             val (pCode, _) = command("AUTH PLAIN $plainB64")
             if (pCode in 200..299) return
@@ -601,7 +933,6 @@ object ImapSmtpMailEngine {
             if (dCode != 354) throw IOException("DATA rejected: $dMsg")
 
             val out = output ?: throw IOException("SMTP stream closed")
-            // Dot-stuff lines starting with '.'
             val text = String(mimeBytes, Charsets.UTF_8)
             val stuffed = text.replace("\r\n.", "\r\n..").let { if (it.startsWith(".")) ".$it" else it }
             out.write(stuffed.toByteArray(Charsets.UTF_8))
@@ -612,9 +943,7 @@ object ImapSmtpMailEngine {
             if (okCode !in 200..299) throw IOException("Message delivery rejected: $okMsg")
         }
 
-        fun quit() {
-            runCatching { command("QUIT") }
-        }
+        fun quit() { runCatching { command("QUIT") } }
 
         fun closeQuietly() {
             runCatching { socket?.close() }
@@ -624,9 +953,271 @@ object ImapSmtpMailEngine {
         }
     }
 
-    // -------------------------------------------------------------------------
-    // MIME Builder (Sending) & MIME/Header Parser (Receiving)
-    // -------------------------------------------------------------------------
+    private fun safeCharset(name: String): Charset = runCatching {
+        Charset.forName(name.trim().trim('"'))
+    }.getOrDefault(Charsets.UTF_8)
+
+    private fun decodeMimeBytes(rawIso: String, encoding: String): ByteArray {
+        val enc = encoding.lowercase(Locale.US)
+        return when {
+            enc.contains("base64") -> runCatching {
+                val clean = rawIso.filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '+' || it == '/' || it == '=' }
+                Base64.decode(clean, Base64.DEFAULT)
+            }.getOrDefault(rawIso.toByteArray(Charsets.ISO_8859_1))
+            enc.contains("quoted-printable") -> decodeQuotedPrintableBytes(rawIso)
+            else -> rawIso.toByteArray(Charsets.ISO_8859_1)
+        }
+    }
+
+    private fun decodeMimeText(rawIso: String, encoding: String, charsetName: String): String {
+        val bytes = decodeMimeBytes(rawIso, encoding)
+        return String(bytes, safeCharset(charsetName))
+    }
+
+    private fun decodeQuotedPrintableBytes(text: String): ByteArray {
+        val unfolded = text.replace("=\r\n", "").replace("=\n", "")
+        val out = ByteArrayOutputStream(unfolded.length)
+        var i = 0
+        while (i < unfolded.length) {
+            val c = unfolded[i]
+            if (c == '=' && i + 2 < unfolded.length) {
+                val hex = unfolded.substring(i + 1, i + 3)
+                val byteVal = hex.toIntOrNull(16)
+                if (byteVal != null) {
+                    out.write(byteVal)
+                    i += 3
+                    continue
+                }
+            }
+            out.write(c.code and 0xFF)
+            i += 1
+        }
+        return out.toByteArray()
+    }
+
+    private data class FallbackParsed(val plainBody: String, val htmlBody: String?)
+
+    private fun parseRecursiveMimeFallback(
+        rawBody: String,
+        contentType: String,
+        transferEncoding: String,
+        depth: Int = 0
+    ): FallbackParsed {
+        if (depth > 5) return FallbackParsed(sanitizePlainText(rawBody), null)
+        val boundary = Regex("""boundary\s*=\s*"?([^";\r\n]+)"?""", RegexOption.IGNORE_CASE)
+            .find(contentType)?.groupValues?.getOrNull(1)?.trim()
+            ?: Regex("""boundary\s*=\s*"?([^";\r\n]+)"?""", RegexOption.IGNORE_CASE)
+                .find(rawBody.take(1500))?.groupValues?.getOrNull(1)?.trim()
+
+        if (!boundary.isNullOrBlank()) {
+            var foundPlain: String? = null
+            var foundHtml: String? = null
+            for (part in rawBody.split("--$boundary")) {
+                val trimmed = part.trim()
+                if (trimmed.isEmpty() || trimmed.startsWith("--")) continue
+                val splitIdx = trimmed.indexOf("\r\n\r\n").takeIf { it >= 0 }
+                    ?: trimmed.indexOf("\n\n").takeIf { it >= 0 }
+                    ?: continue
+                val hdrText = trimmed.substring(0, splitIdx)
+                val bodyText = trimmed.substring(splitIdx).trim()
+                val pHdrs = parseHeaders(hdrText)
+                val ct = pHdrs["content-type"].orEmpty()
+                val cte = pHdrs["content-transfer-encoding"].orEmpty()
+                val disp = pHdrs["content-disposition"].orEmpty()
+                if (disp.contains("attachment", true)) continue
+                val cs = Regex("""charset\s*=\s*"?([^";\s]+)"?""", RegexOption.IGNORE_CASE).find(ct)?.groupValues?.getOrNull(1) ?: "UTF-8"
+
+                when {
+                    ct.contains("multipart/", true) -> {
+                        val nested = parseRecursiveMimeFallback(bodyText, ct, cte, depth + 1)
+                        if (foundPlain.isNullOrBlank() && nested.plainBody.isNotBlank()) foundPlain = nested.plainBody
+                        if (foundHtml.isNullOrBlank() && !nested.htmlBody.isNullOrBlank()) foundHtml = nested.htmlBody
+                    }
+                    ct.contains("text/plain", true) && foundPlain == null -> {
+                        foundPlain = sanitizePlainText(decodeMimeText(bodyText, cte, cs))
+                    }
+                    ct.contains("text/html", true) && foundHtml == null -> {
+                        val dec = decodeMimeText(bodyText, cte, cs)
+                        foundHtml = sanitizeHtmlForViewer(dec)
+                    }
+                }
+            }
+            val plain = foundPlain?.takeIf { it.isNotBlank() }
+                ?: foundHtml?.let { sanitizePlainText(stripHtmlToPlain(it)) }.orEmpty()
+            return FallbackParsed(plain, foundHtml)
+        }
+
+        val cs = Regex("""charset\s*=\s*"?([^";\s]+)"?""", RegexOption.IGNORE_CASE).find(contentType)?.groupValues?.getOrNull(1) ?: "UTF-8"
+        val decoded = decodeMimeText(rawBody, transferEncoding, cs)
+        return if (contentType.contains("text/html", true) || decoded.contains("<html", true) || decoded.contains("<body", true) || decoded.contains("<table", true)) {
+            val cleanHtml = sanitizeHtmlForViewer(decoded)
+            FallbackParsed(sanitizePlainText(stripHtmlToPlain(decoded)), cleanHtml)
+        } else {
+            FallbackParsed(sanitizePlainText(decoded), null)
+        }
+    }
+
+    private fun sanitizeHtmlForViewer(html: String): String = html
+        .replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("<!--\\[if[\\s\\S]*?<!\\[endif\\]-->", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("<xml[\\s\\S]*?</xml>", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("""\son[a-z]+\s*=\s*"[^"]*"""", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("""\son[a-z]+\s*=\s*'[^']*'""", RegexOption.IGNORE_CASE), "")
+        .trim()
+
+    private fun stripHtmlToPlain(html: String): String = html
+        .replace(Regex("<!--\\[if[\\s\\S]*?<!\\[endif\\]-->", RegexOption.IGNORE_CASE), " ")
+        .replace(Regex("<!--[\\s\\S]*?-->"), " ")
+        .replace(Regex("<head[\\s\\S]*?</head>", RegexOption.IGNORE_CASE), " ")
+        .replace(Regex("<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " ")
+        .replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), " ")
+        .replace(Regex("<xml[\\s\\S]*?</xml>", RegexOption.IGNORE_CASE), " ")
+        .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
+        .replace(Regex("</p>|</div>|</tr>|</li>|</h[1-6]>", RegexOption.IGNORE_CASE), "\n")
+        .replace(Regex("<[^>]+>"), " ")
+        .let { decodeHtmlEntities(it) }
+
+    private fun decodeHtmlEntities(s: String): String {
+        val base = s
+            .replace("&nbsp;", " ")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&apos;", "'")
+            .replace("&rsquo;", "’")
+            .replace("&lsquo;", "‘")
+            .replace("&rdquo;", "”")
+            .replace("&ldquo;", "“")
+            .replace("&ndash;", "–")
+            .replace("&mdash;", "—")
+        return Regex("""&#(x?[0-9a-fA-F]+);""").replace(base) { m ->
+            val raw = m.groupValues[1]
+            val code = if (raw.startsWith("x", true)) raw.drop(1).toIntOrNull(16) else raw.toIntOrNull(10)
+            if (code != null && code in 32..0xFFFF) code.toChar().toString() else " "
+        }
+    }
+
+    private fun sanitizePlainText(text: String): String {
+        val out = StringBuilder()
+        var inMimeHeaderBlock = false
+        for (rawLine in text.lines()) {
+            val line = rawLine.trimEnd('\r')
+            val trimmed = line.trim()
+
+            if (trimmed.startsWith("--") && trimmed.length >= 10 && !trimmed.contains(' ')) {
+                inMimeHeaderBlock = true
+                continue
+            }
+            if (inMimeHeaderBlock) {
+                if (trimmed.isEmpty()) inMimeHeaderBlock = false
+                continue
+            }
+            if (trimmed.startsWith("Content-Type:", true) ||
+                trimmed.startsWith("Content-Transfer-Encoding:", true) ||
+                trimmed.startsWith("Content-Disposition:", true) ||
+                trimmed.startsWith("Content-ID:", true) ||
+                trimmed.startsWith("X-Attachment-Id:", true)
+            ) {
+                continue
+            }
+            if (trimmed.length >= 52 && !trimmed.contains(' ') && trimmed.all {
+                    it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '+' || it == '/' || it == '='
+                }
+            ) {
+                continue
+            }
+            out.append(trimmed).append('\n')
+        }
+        return out.toString()
+            .replace(Regex("[ \\t]+"), " ")
+            .replace(Regex("\\n{3,}"), "\n\n")
+            .trim()
+    }
+
+    private fun buildMailItem(
+        account: MailAccount,
+        folderName: String,
+        env: RawEnvelope,
+        plainBody: String,
+        htmlBody: String?,
+        attachments: List<MailAttachmentMeta>,
+        fullBodyLoaded: Boolean,
+        vipEmails: Set<String>
+    ): MailItem {
+        val headers = parseHeaders(env.headerBlock)
+        val fromRaw = decodeRfc2047(headers["from"].orEmpty())
+        val (senderName, senderEmail) = parseSender(fromRaw)
+        val toEmails = decodeRfc2047(headers["to"].orEmpty()).ifBlank { account.email }
+        val subject = decodeRfc2047(headers["subject"].orEmpty()).trim().ifBlank { "(No Subject)" }
+        val isMailingList = !headers["list-unsubscribe"].isNullOrBlank()
+
+        val finalBody = plainBody.trim().ifBlank { "(Tap to view message)" }
+        val snippet = finalBody.replace(Regex("\\s+"), " ").take(140)
+
+        val rxDate = parseDateBestEffort(env.internalDate, headers["date"].orEmpty())
+        val rxMillis = rxDate.time
+        val isToday = isSameDay(rxMillis, System.currentTimeMillis())
+        val tsLabel = formatTimestamp(rxDate, isToday)
+
+        val upperFlags = env.flags.uppercase(Locale.US)
+        val isUnread = !upperFlags.contains("\\SEEN")
+        val isFlagged = upperFlags.contains("\\FLAGGED")
+        val isVip = senderEmail.lowercase() in vipEmails
+
+        val otpInfo = SmartMailIntelligence.detectOtp(subject, finalBody)
+        val eventMeta = detectSmartEvent(subject, finalBody, otpInfo?.code)
+        val category = classifyCategory(subject, finalBody, senderEmail, isMailingList, eventMeta.first)
+        val colorIdx = abs(senderEmail.lowercase().hashCode()) % avatarPalette.size
+        val firstAtt = attachments.firstOrNull()
+
+        return MailItem(
+            id = "imap_${account.id}_${folderName}_${env.uid}",
+            accountId = account.id,
+            folderName = folderName,
+            senderName = senderName,
+            senderEmail = senderEmail,
+            toEmails = toEmails,
+            subject = subject,
+            snippet = snippet,
+            body = finalBody,
+            timestampLabel = tsLabel,
+            receivedAtMillis = rxMillis,
+            isToday = isToday,
+            isUnread = isUnread,
+            isFlagged = isFlagged,
+            isVip = isVip,
+            isMailingList = isMailingList,
+            hasAttachments = attachments.isNotEmpty(),
+            attachmentName = firstAtt?.name,
+            attachmentSizeLabel = firstAtt?.sizeLabel,
+            category = category,
+            isPriority = otpInfo != null || isVip,
+            prioritySummary = if (otpInfo != null) "Code ${otpInfo.code} · valid ${otpInfo.validityLabel}" else null,
+            otpCode = otpInfo?.code,
+            otpExpiresAtMillis = otpInfo?.let { rxMillis + it.validityMillis },
+            liveUpdateKind = eventMeta.first,
+            liveUpdateBadgeText = eventMeta.second,
+            liveUpdateProgressPct = eventMeta.third,
+            contextualActionTitle = when {
+                otpInfo != null -> "Verification Code · ${otpInfo.code}"
+                eventMeta.first != null -> subject.take(48)
+                else -> null
+            },
+            contextualActionSubtitle = when {
+                otpInfo != null -> "Valid ${otpInfo.validityLabel} · Auto-trash after expiry"
+                eventMeta.first != null -> eventMeta.second
+                else -> null
+            },
+            avatarColor = avatarPalette[colorIdx],
+            serverUid = env.uid,
+            isSample = false,
+            htmlBody = htmlBody,
+            attachments = attachments,
+            fullBodyLoaded = fullBodyLoaded
+        )
+    }
 
     private fun parseAddressList(raw: String): List<String> = raw
         .split(",", ";")
@@ -699,89 +1290,9 @@ object ImapSmtpMailEngine {
         if (uriString.isNullOrBlank()) return null
         return runCatching {
             val uri = Uri.parse(uriString)
-            if (uri.scheme == "file") {
-                File(uri.path.orEmpty()).takeIf { it.exists() }?.readBytes()
-            } else {
-                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            }
+            if (uri.scheme == "file") File(uri.path.orEmpty()).takeIf { it.exists() }?.readBytes()
+            else context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
         }.getOrNull()
-    }
-
-    private fun mapRawToMailItem(
-        account: MailAccount,
-        folderName: String,
-        raw: RawImapMessage,
-        vipEmails: Set<String>
-    ): MailItem {
-        val headers = parseHeaders(raw.headerBlock)
-        val fromRaw = decodeRfc2047(headers["from"].orEmpty())
-        val (senderName, senderEmail) = parseSender(fromRaw)
-        val toEmails = decodeRfc2047(headers["to"].orEmpty()).ifBlank { account.email }
-        val subject = decodeRfc2047(headers["subject"].orEmpty()).trim().ifBlank { "(No Subject)" }
-        val contentType = headers["content-type"].orEmpty()
-        val isMailingList = !headers["list-unsubscribe"].isNullOrBlank()
-
-        val (cleanBody, attName) = extractReadableBody(raw.bodySnippet, contentType)
-        val finalBody = cleanBody.trim().ifBlank { "(No preview available)" }
-        val snippet = finalBody.replace(Regex("\\s+"), " ").take(140)
-
-        val rxDate = parseDateBestEffort(raw.internalDate, headers["date"].orEmpty())
-        val rxMillis = rxDate.time
-        val isToday = isSameDay(rxMillis, System.currentTimeMillis())
-        val tsLabel = formatTimestamp(rxDate, isToday)
-
-        val upperFlags = raw.flags.uppercase(Locale.US)
-        val isUnread = !upperFlags.contains("\\SEEN")
-        val isFlagged = upperFlags.contains("\\FLAGGED")
-        val isVip = senderEmail.lowercase() in vipEmails
-
-        val otpInfo = SmartMailIntelligence.detectOtp(subject, finalBody)
-        val eventMeta = detectSmartEvent(subject, finalBody, otpInfo?.code)
-        val category = classifyCategory(subject, finalBody, senderEmail, isMailingList, eventMeta.first)
-        val colorIdx = abs(senderEmail.lowercase().hashCode()) % avatarPalette.size
-
-        return MailItem(
-            id = "imap_${account.id}_${folderName}_${raw.uid}",
-            accountId = account.id,
-            folderName = folderName,
-            senderName = senderName,
-            senderEmail = senderEmail,
-            toEmails = toEmails,
-            subject = subject,
-            snippet = snippet,
-            body = finalBody,
-            timestampLabel = tsLabel,
-            receivedAtMillis = rxMillis,
-            isToday = isToday,
-            isUnread = isUnread,
-            isFlagged = isFlagged,
-            isVip = isVip,
-            isMailingList = isMailingList,
-            hasAttachments = attName != null,
-            attachmentName = attName,
-            attachmentSizeLabel = if (attName != null) "Attachment" else null,
-            category = category,
-            isPriority = otpInfo != null || isVip,
-            prioritySummary = if (otpInfo != null) "Code ${otpInfo.code} · valid ${otpInfo.validityLabel}" else null,
-            otpCode = otpInfo?.code,
-            otpExpiresAtMillis = otpInfo?.let { rxMillis + it.validityMillis },
-            liveUpdateKind = eventMeta.first,
-            liveUpdateBadgeText = eventMeta.second,
-            liveUpdateProgressPct = eventMeta.third,
-            contextualActionTitle = when {
-                otpInfo != null -> "Verification Code · ${otpInfo.code}"
-                eventMeta.first != null -> subject.take(48)
-                else -> null
-            },
-            contextualActionSubtitle = when {
-                otpInfo != null -> "Valid ${otpInfo.validityLabel} · Auto-trash after expiry"
-                eventMeta.first != null -> eventMeta.second
-                else -> null
-            },
-            avatarColor = avatarPalette[colorIdx],
-            serverUid = raw.uid,
-            isSample = false
-        )
     }
 
     private fun parseHeaders(block: String): Map<String, String> {
@@ -822,111 +1333,15 @@ object ImapSmtpMailEngine {
         if (!input.contains("=?")) return input
         val re = Regex("""=\?([^?]+)\?([BbQq])\?([^?]+)\?=""")
         return re.replace(input) { m ->
-            val charsetName = m.groupValues[1]
+            val cs = safeCharset(m.groupValues[1])
             val enc = m.groupValues[2].uppercase(Locale.US)
             val payload = m.groupValues[3]
-            val cs = runCatching { Charset.forName(charsetName) }.getOrDefault(Charsets.UTF_8)
             runCatching {
-                if (enc == "B") {
-                    String(Base64.decode(payload, Base64.DEFAULT), cs)
-                } else {
-                    decodeQuotedPrintable(payload.replace("_", " "), cs)
-                }
+                if (enc == "B") String(Base64.decode(payload, Base64.DEFAULT), cs)
+                else String(decodeQuotedPrintableBytes(payload.replace("_", " ")), cs)
             }.getOrDefault(m.value)
         }
     }
-
-    private fun decodeQuotedPrintable(text: String, charset: Charset = Charsets.UTF_8): String {
-        val unfolded = text.replace("=\r\n", "").replace("=\n", "")
-        val out = ByteArrayOutputStream(unfolded.length)
-        var i = 0
-        while (i < unfolded.length) {
-            val c = unfolded[i]
-            if (c == '=' && i + 2 < unfolded.length) {
-                val hex = unfolded.substring(i + 1, i + 3)
-                val byteVal = hex.toIntOrNull(16)
-                if (byteVal != null) {
-                    out.write(byteVal)
-                    i += 3
-                    continue
-                }
-            }
-            out.write(c.code)
-            i += 1
-        }
-        return String(out.toByteArray(), charset)
-    }
-
-    private fun extractReadableBody(rawBody: String, topContentType: String): Pair<String, String?> {
-        val attName = Regex("""filename\s*=\s*"?([^";\r\n]+)"?""", RegexOption.IGNORE_CASE)
-            .find(rawBody)?.groupValues?.getOrNull(1)?.trim()
-
-        val boundary = Regex("""boundary\s*=\s*"?([^";\r\n]+)"?""", RegexOption.IGNORE_CASE)
-            .find(topContentType)?.groupValues?.getOrNull(1)?.trim()
-            ?: Regex("""boundary\s*=\s*"?([^";\r\n]+)"?""", RegexOption.IGNORE_CASE)
-                .find(rawBody.take(1200))?.groupValues?.getOrNull(1)?.trim()
-
-        if (!boundary.isNullOrBlank()) {
-            val parts = rawBody.split("--$boundary")
-            var plainText: String? = null
-            var htmlText: String? = null
-            for (part in parts) {
-                val trimmed = part.trim()
-                if (trimmed.isEmpty() || trimmed == "--") continue
-                val splitIdx = trimmed.indexOf("\r\n\r\n").takeIf { it >= 0 }
-                    ?: trimmed.indexOf("\n\n").takeIf { it >= 0 }
-                    ?: continue
-                val pHeaders = parseHeaders(trimmed.substring(0, splitIdx))
-                val pBodyRaw = trimmed.substring(splitIdx).trim()
-                val ct = pHeaders["content-type"].orEmpty().lowercase(Locale.US)
-                val cte = pHeaders["content-transfer-encoding"].orEmpty().lowercase(Locale.US)
-                if (ct.contains("multipart/")) {
-                    val nested = extractReadableBody(pBodyRaw, ct)
-                    if (plainText == null && nested.first.isNotBlank()) plainText = nested.first
-                    continue
-                }
-                val decoded = decodeTransferBody(pBodyRaw, cte)
-                when {
-                    ct.contains("text/plain") && plainText == null -> plainText = decoded
-                    ct.contains("text/html") && htmlText == null -> htmlText = stripHtml(decoded)
-                }
-            }
-            val chosen = plainText?.takeIf { it.isNotBlank() } ?: htmlText
-            if (!chosen.isNullOrBlank()) return chosen to attName
-        }
-
-        val cleaned = if (rawBody.contains("<html", true) || rawBody.contains("<div", true) || rawBody.contains("<p>", true)) {
-            stripHtml(decodeQuotedPrintable(rawBody))
-        } else {
-            decodeQuotedPrintable(rawBody)
-        }
-        return cleaned to attName
-    }
-
-    private fun decodeTransferBody(raw: String, cte: String): String = when {
-        cte.contains("base64") -> runCatching {
-            val clean = raw.replace(Regex("\\s+"), "")
-            String(Base64.decode(clean, Base64.DEFAULT), Charsets.UTF_8)
-        }.getOrDefault(raw)
-        cte.contains("quoted-printable") -> decodeQuotedPrintable(raw)
-        else -> raw
-    }
-
-    private fun stripHtml(html: String): String = html
-        .replace(Regex("<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " ")
-        .replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), " ")
-        .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
-        .replace(Regex("</p>|</div>|</tr>|</li>", RegexOption.IGNORE_CASE), "\n")
-        .replace(Regex("<[^>]+>"), " ")
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace(Regex("[ \\t]+"), " ")
-        .replace(Regex("\\n{3,}"), "\n\n")
-        .trim()
 
     private fun parseDateBestEffort(internalDate: String, headerDate: String): Date {
         val formats = listOf(
@@ -989,6 +1404,17 @@ object ImapSmtpMailEngine {
             isMailingList || senderEmail.startsWith("noreply", true) || senderEmail.startsWith("no-reply", true) ->
                 MailCategory.UPDATES
             else -> MailCategory.PRIMARY
+        }
+    }
+
+    private fun formatByteSize(bytes: Long): String {
+        if (bytes <= 0L) return "Attachment"
+        val kb = bytes / 1024.0
+        val mb = kb / 1024.0
+        return when {
+            mb >= 1.0 -> String.format(Locale.US, "%.1f MB", mb)
+            kb >= 1.0 -> String.format(Locale.US, "%.0f KB", kb)
+            else -> "$bytes B"
         }
     }
 
