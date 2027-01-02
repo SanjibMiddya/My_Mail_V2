@@ -599,7 +599,7 @@ private fun ThreadReaderBody(
 private sealed interface MailRenderBlock {
     data class RichText(val text: AnnotatedString) : MailRenderBlock
     data class HtmlTable(val rows: List<List<String>>, val hasHeader: Boolean) : MailRenderBlock
-    data class InlineImage(val bitmap: ImageBitmap, val widthPx: Int, val heightPx: Int) : MailRenderBlock
+    data class InlineImage(val bitmap: ImageBitmap, val widthPx: Int, val heightPx: Int, val htmlWidthCss: Int? = null, val htmlHeightCss: Int? = null) : MailRenderBlock
 }
 
 @Composable
@@ -741,10 +741,12 @@ private fun RenderSingleMailBlock(
             }
         }
         is MailRenderBlock.InlineImage -> {
-            val density = LocalDensity.current
-            val naturalW = with(density) { (block.widthPx.coerceAtLeast(32)).toDp() }.coerceAtMost(320.dp)
-            val naturalH = with(density) { (block.heightPx.coerceAtLeast(18)).toDp() }.coerceAtMost(320.dp)
-            val isSmallLogo = block.widthPx <= 420 && block.heightPx <= 220
+            // In HTML/CSS, 1 CSS px == 1dp on Android (NEVER divide by screen density 3x!).
+            val aspect = block.widthPx.coerceAtLeast(1).toFloat() / block.heightPx.coerceAtLeast(1).toFloat()
+            val cssW = block.htmlWidthCss ?: block.widthPx.coerceAtMost(340)
+            val isInlineLogo = cssW <= 340 && (block.htmlHeightCss ?: block.heightPx) <= 260
+            val targetW = cssW.coerceIn(96, 330).dp
+            val targetH = ((cssW.coerceIn(96, 330) / aspect).toInt()).coerceIn(26, 260).dp
             Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.CenterStart
@@ -753,15 +755,15 @@ private fun RenderSingleMailBlock(
                     bitmap = block.bitmap,
                     contentDescription = "Inline image",
                     contentScale = ContentScale.Fit,
-                    modifier = if (isSmallLogo) {
+                    modifier = if (isInlineLogo) {
                         Modifier
-                            .width(naturalW.coerceIn(64.dp, 240.dp))
-                            .heightIn(max = naturalH.coerceIn(28.dp, 120.dp))
+                            .width(targetW)
+                            .height(targetH)
                             .clip(ContinuousRoundedRectangle(6.dp))
                     } else {
                         Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 340.dp)
+                            .heightIn(max = 360.dp)
                             .clip(ContinuousRoundedRectangle(12.dp))
                     }
                 )
@@ -803,15 +805,15 @@ private fun parseEmailIntoBlocks(
         }
     }
 
-    // Strip head/style/script/comments cleanly first
-    val cleanedHtml = preprocessInlineCssForHtmlCompat(
-        htmlBody
-            .replace(Regex("<head[\\s\\S]*?</head>", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("<!--[\\s\\S]*?-->"), "")
-            .trim()
-    )
+    // Extract CSS class font/color rules from <style> BEFORE stripping <head>/<style>, then inline ALL nested styles!
+    val cssClassMap = extractCssClassRules(htmlBody)
+    val strippedHtml = htmlBody
+        .replace(Regex("<head[\\s\\S]*?</head>", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("<!--[\\s\\S]*?-->"), "")
+        .trim()
+    val cleanedHtml = preprocessInlineCssForHtmlCompat(strippedHtml, cssClassMap)
 
     // Extract inline base64 images & structured data tables without breaking text order!
     val tokenRegex = Regex(
@@ -836,8 +838,9 @@ private fun parseEmailIntoBlocks(
             }
         } else {
             val dataUri = match.groupValues.getOrNull(2).orEmpty()
+            val (attrW, attrH) = extractHtmlImgDimensions(matchedStr)
             decodeDataUriImage(dataUri)?.let { (bmp, wPx, hPx) ->
-                allBlocks += MailRenderBlock.InlineImage(bmp, wPx, hPx)
+                allBlocks += MailRenderBlock.InlineImage(bmp, wPx, hPx, attrW, attrH)
             }
         }
         cursor = match.range.last + 1
@@ -1022,55 +1025,165 @@ private fun extractHtmlTable(tableHtml: String): MailRenderBlock.HtmlTable? {
 }
 
 private fun mapHtmlFontFamily(family: String?): FontFamily? {
-    val f = family?.lowercase()?.trim().orEmpty()
+    val f = family
+        ?.replace("&quot;", "")
+        ?.replace("&#39;", "")
+        ?.lowercase()
+        ?.trim()
+        .orEmpty()
     if (f.isEmpty()) return null
     return when {
         f.contains("cursive") || f.contains("script") || f.contains("comic") || f.contains("corsiva") ||
-            f.contains("brush") || f.contains("handwriting") || f.contains("chancery") || f.contains("gabriola") ->
+            f.contains("brush") || f.contains("handwriting") || f.contains("chancery") ||
+            f.contains("gabriola") || f.contains("papyrus") || f.contains("vivaldi") ||
+            f.contains("mistral") || f.contains("pacifico") || f.contains("lobster") ->
             FontFamily.Cursive
-        f.contains("mono") || f.contains("courier") || f.contains("consolas") || f.contains("menlo") || f.contains("code") ->
+        f.contains("mono") || f.contains("courier") || f.contains("consolas") || f.contains("menlo") ||
+            f.contains("code") || f.contains("fixed") || f.contains("lucida console") ->
             FontFamily.Monospace
-        f.contains("serif") && !f.contains("sans") || f.contains("georgia") || f.contains("times") ||
-            f.contains("garamond") || f.contains("palatino") || f.contains("cambria") ->
+        (f.contains("serif") && !f.contains("sans")) || f.contains("georgia") || f.contains("times") ||
+            f.contains("garamond") || f.contains("palatino") || f.contains("cambria") ||
+            f.contains("book") || f.contains("baskerville") || f.contains("century") ->
             FontFamily.Serif
-        f.contains("sans") || f.contains("arial") || f.contains("calibri") || f.contains("verdana") || f.contains("tahoma") ->
+        f.contains("sans") || f.contains("arial") || f.contains("calibri") || f.contains("verdana") ||
+            f.contains("tahoma") || f.contains("trebuchet") || f.contains("helvetica") || f.contains("segoe") ->
             FontFamily.SansSerif
         else -> null
     }
 }
 
-/**
- * Translates inline CSS `style="...font-family: ...; font-weight: bold; font-style: italic; color: ..."`
- * on `<span>`/`<p>`/`<div>` into `<font face="...">` & semantic tags so `HtmlCompat.fromHtml` preserves
- * signature fonts, serif/cursive/monospace styles, and colors cleanly!
- */
-private fun preprocessInlineCssForHtmlCompat(html: String): String {
-    val spanStyleRe = Regex("""<(span|p|div)\b([^>]*style\s*=\s*["']([^"']+)["'][^>]*)>([\s\S]*?)</\1>""", RegexOption.IGNORE_CASE)
-    return spanStyleRe.replace(html) { m ->
-        val tag = m.groupValues[1]
-        val attrs = m.groupValues[2]
-        val style = m.groupValues[3]
-        val inner = m.groupValues[4]
-
-        val fontFam = Regex("""font-family\s*:\s*([^;]+)""", RegexOption.IGNORE_CASE)
-            .find(style)?.groupValues?.getOrNull(1)?.split(",")?.firstOrNull()?.trim()?.trim('"', '\'')
-        val colorVal = Regex("""(?:^|;|\s)color\s*:\s*(#[0-9a-fA-F]{3,6})""", RegexOption.IGNORE_CASE)
-            .find(style)?.groupValues?.getOrNull(1)?.trim()
-        val isBold = Regex("""font-weight\s*:\s*(bold|[6-9]00)""", RegexOption.IGNORE_CASE).containsMatchIn(style)
-        val isItalic = Regex("""font-style\s*:\s*italic""", RegexOption.IGNORE_CASE).containsMatchIn(style)
-
-        var wrapped = inner
-        if (isBold) wrapped = "<b>$wrapped</b>"
-        if (isItalic) wrapped = "<i>$wrapped</i>"
-        if (!fontFam.isNullOrBlank() || !colorVal.isNullOrBlank()) {
-            val fAttrs = buildString {
-                if (!fontFam.isNullOrBlank()) append(" face=\"$fontFam\"")
-                if (!colorVal.isNullOrBlank()) append(" color=\"$colorVal\"")
+private fun canonicalFaceTag(rawFontList: String?): String? {
+    val cleaned = rawFontList
+        ?.replace("&quot;", "")
+        ?.replace("&#39;", "")
+        ?.trim()
+        .orEmpty()
+    if (cleaned.isEmpty()) return null
+    for (part in cleaned.split(",")) {
+        val mapped = mapHtmlFontFamily(part.trim().trim('"', '\''))
+        if (mapped != null) {
+            return when (mapped) {
+                FontFamily.Cursive -> "cursive"
+                FontFamily.Monospace -> "monospace"
+                FontFamily.Serif -> "serif"
+                else -> "sans-serif"
             }
-            wrapped = "<font$fAttrs>$wrapped</font>"
         }
-        "<$tag$attrs>$wrapped</$tag>"
     }
+    return null
+}
+
+private fun extractCssClassRules(html: String): Map<String, String> {
+    val map = LinkedHashMap<String, String>()
+    val styleBlockRe = Regex("""<style\b[^>]*>([\s\S]*?)</style>""", RegexOption.IGNORE_CASE)
+    val ruleRe = Regex("""\.([A-Za-z0-9_-]+)\s*\{([^}]+)\}""")
+    for (sb in styleBlockRe.findAll(html)) {
+        for (rm in ruleRe.findAll(sb.groupValues[1])) {
+            val cls = rm.groupValues[1].lowercase()
+            val body = rm.groupValues[2].trim()
+            if (cls.isNotBlank() && body.isNotBlank()) {
+                map[cls] = (map[cls]?.let { "$it; " } ?: "") + body
+            }
+        }
+    }
+    return map
+}
+
+private fun extractHtmlImgDimensions(imgTag: String): Pair<Int?, Int?> {
+    fun parseLen(raw: String?): Int? {
+        if (raw.isNullOrBlank()) return null
+        val clean = raw.trim().lowercase()
+        val num = Regex("""([0-9]+(?:\.[0-9]+)?)""").find(clean)?.groupValues?.getOrNull(1)?.toFloatOrNull() ?: return null
+        return when {
+            clean.endsWith("pt") -> (num * 1.333f).toInt()
+            clean.endsWith("in") -> (num * 96f).toInt()
+            clean.endsWith("cm") -> (num * 37.8f).toInt()
+            else -> num.toInt()
+        }
+    }
+    val style = Regex("""style\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE).find(imgTag)?.groupValues?.getOrNull(1).orEmpty()
+    val sw = parseLen(Regex("""(?:^|;|\s)width\s*:\s*([^;]+)""", RegexOption.IGNORE_CASE).find(style)?.groupValues?.getOrNull(1))
+    val sh = parseLen(Regex("""(?:^|;|\s)height\s*:\s*([^;]+)""", RegexOption.IGNORE_CASE).find(style)?.groupValues?.getOrNull(1))
+    val aw = parseLen(Regex("""\bwidth\s*=\s*["']?([^"'\s>]+)["']?""", RegexOption.IGNORE_CASE).find(imgTag)?.groupValues?.getOrNull(1))
+    val ah = parseLen(Regex("""\bheight\s*=\s*["']?([^"'\s>]+)["']?""", RegexOption.IGNORE_CASE).find(imgTag)?.groupValues?.getOrNull(1))
+    return (sw ?: aw) to (sh ?: ah)
+}
+
+/**
+ * Multi-pass bottom-up CSS -> HTMLCompat translator:
+ *  - Decodes `&quot;` / `&#39;` inside `style` attributes (Outlook/IceWarp signatures!).
+ *  - Applies `<style>` class rules + inline `font-family`, `font-weight`, `font-style`, `font-size`, and `color`
+ *    on innermost `<span>`/`<font>` first, then `<p>`/`<div>`/`<td>` so nested signatures NEVER lose their fonts!
+ */
+private fun preprocessInlineCssForHtmlCompat(html: String, cssClassMap: Map<String, String>): String {
+    var result = html
+
+    // Normalize existing `<font face="Times New Roman, serif">` -> canonical Android TypefaceSpan face!
+    val existingFontRe = Regex("""<font\b([^>]*\bface\s*=\s*["']([^"']+)["'][^>]*)>""", RegexOption.IGNORE_CASE)
+    result = existingFontRe.replace(result) { m ->
+        val rawFace = m.groupValues[2]
+        val canon = canonicalFaceTag(rawFace) ?: return@replace m.value
+        m.value.replace(rawFace, canon)
+    }
+
+    fun applyPassForTags(input: String, tagGroup: String): String {
+        val re = Regex("""<($tagGroup)\b([^>]*)>((?:(?!<\1\b)[\s\S])*?)</\1>""", RegexOption.IGNORE_CASE)
+        return re.replace(input) { m ->
+            val tag = m.groupValues[1]
+            val attrs = m.groupValues[2]
+            val inner = m.groupValues[3]
+
+            val inlineStyle = Regex("""style\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                .find(attrs)?.groupValues?.getOrNull(1)
+                ?.replace("&quot;", "\"")
+                ?.replace("&#39;", "'")
+                .orEmpty()
+            val clsNames = Regex("""class\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                .find(attrs)?.groupValues?.getOrNull(1)
+                ?.split(Regex("\\s+"))
+                .orEmpty()
+            val mergedStyle = buildString {
+                for (c in clsNames) {
+                    cssClassMap[c.lowercase()]?.let { append(it).append("; ") }
+                }
+                append(inlineStyle)
+            }
+            if (mergedStyle.isBlank()) return@replace m.value
+
+            val rawFont = Regex("""font-family\s*:\s*([^;]+)""", RegexOption.IGNORE_CASE)
+                .find(mergedStyle)?.groupValues?.getOrNull(1)
+            val canonFace = canonicalFaceTag(rawFont)
+            val colorVal = Regex("""(?:^|;|\s)color\s*:\s*(#[0-9a-fA-F]{3,6})""", RegexOption.IGNORE_CASE)
+                .find(mergedStyle)?.groupValues?.getOrNull(1)?.trim()
+            val isBold = Regex("""font-weight\s*:\s*(bold|[6-9]00)""", RegexOption.IGNORE_CASE).containsMatchIn(mergedStyle)
+            val isItalic = Regex("""font-style\s*:\s*italic""", RegexOption.IGNORE_CASE).containsMatchIn(mergedStyle)
+            val fontSizeMatch = Regex("""font-size\s*:\s*([0-9]+(?:\.[0-9]+)?)\s*(pt|px)""", RegexOption.IGNORE_CASE).find(mergedStyle)
+            val ptSize = fontSizeMatch?.let { fm ->
+                val v = fm.groupValues[1].toFloatOrNull() ?: 11f
+                if (fm.groupValues[2].equals("px", true)) v * 0.75f else v
+            }
+
+            var wrapped = inner
+            if (isBold) wrapped = "<b>$wrapped</b>"
+            if (isItalic) wrapped = "<i>$wrapped</i>"
+            if (ptSize != null && ptSize <= 9.2f) wrapped = "<small>$wrapped</small>"
+            else if (ptSize != null && ptSize >= 14.5f) wrapped = "<big>$wrapped</big>"
+            if (canonFace != null || !colorVal.isNullOrBlank()) {
+                val fAttrs = buildString {
+                    if (canonFace != null) append(" face=\"$canonFace\"")
+                    if (!colorVal.isNullOrBlank()) append(" color=\"$colorVal\"")
+                }
+                wrapped = "<font$fAttrs>$wrapped</font>"
+            }
+            "<$tag$attrs>$wrapped</$tag>"
+        }
+    }
+
+    // Bottom-up passes: spans first (2 passes for nested spans), then paragraphs/divs!
+    result = applyPassForTags(result, "span")
+    result = applyPassForTags(result, "span")
+    result = applyPassForTags(result, "p|div")
+    return result
 }
 
 private fun decodeDataUriImage(dataUri: String): Triple<ImageBitmap, Int, Int>? {

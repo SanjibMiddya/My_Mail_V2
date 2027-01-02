@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -75,6 +76,7 @@ import java.util.Locale
 @Composable
 fun ContactPosterSheet(
     sender: MailItem?,
+    resolvedAvatar: ImageBitmap? = null,
     totalFromSender: Int,
     onContactsPermissionGranted: () -> Unit,
     onComposeTo: (String) -> Unit,
@@ -185,7 +187,7 @@ fun ContactPosterSheet(
                                     .border(2.dp, Color.White.copy(alpha = 0.52f), CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
-                                val photoBmp = deviceDetails?.photo
+                                val photoBmp = deviceDetails?.photo ?: resolvedAvatar
                                 if (photoBmp != null) {
                                     Image(
                                         bitmap = photoBmp,

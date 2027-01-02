@@ -18,8 +18,8 @@ android {
         applicationId = "com.mail.my"
         minSdk = 31
         targetSdk = 37
-        versionCode = 365
-        versionName = "3.7.0-complete-mail"
+        versionCode = 370
+        versionName = "3.8.0-gmail-grade"
     }
 
     signingConfigs {

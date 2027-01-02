@@ -12,7 +12,11 @@ import com.mail.my.data.model.MailAccount
 import com.mail.my.data.model.MailAttachmentMeta
 import com.mail.my.data.model.MailCategory
 import com.mail.my.data.model.MailItem
+import com.mail.my.data.contacts.AvatarPriorityPreset
+import com.mail.my.data.model.InboxViewMode
 import com.mail.my.data.model.MailSyncWindow
+import com.mail.my.data.model.SmartMailboxSpec
+import io.github.neoruaa.glasmio.core.IosDynamicTypeSize
 import com.mail.my.data.model.ThemeMode
 import org.json.JSONArray
 import org.json.JSONObject
@@ -29,6 +33,19 @@ import javax.crypto.spec.GCMParameterSpec
  *  - Persists connected accounts, synced real emails (offline cache), VIPs, theme/live-update settings,
  *    and `welcome_completed` so minimizing & reopening from Recents NEVER restarts or loses state!
  */
+
+data class PersistedUiPrefs(
+    val dynamicTypeSize: IosDynamicTypeSize = IosDynamicTypeSize.Large,
+    val adaptiveGlass: Boolean = true,
+    val glassDiffusion: Float = 0.5f,
+    val progressiveTopBarBlur: Boolean = true,
+    val reduceTransparency: Boolean = false,
+    val hdrEffects: Boolean = false,
+    val inboxViewMode: InboxViewMode = InboxViewMode.CATEGORIES,
+    val showContactPhotos: Boolean = true,
+    val avatarPriority: AvatarPriorityPreset = AvatarPriorityPreset.CONTACTS_WA_INTERNET
+)
+
 object MailLocalStore {
     private const val PREFS_NAME = "mymail_v2_prefs"
     private const val KEY_ALIAS = "MyMailV2CredKey"
@@ -42,7 +59,9 @@ object MailLocalStore {
     private const val KEY_SYNC_WINDOW = "sync_window"
     private const val KEY_LAST_SYNC_MS = "last_sync_ms"
     private const val KEY_NOTIFIED_UIDS = "notified_uid_keys"
-    private const val MESSAGES_FILE = "cached_messages_v5.json"
+    private const val KEY_UI_PREFS_JSON = "ui_prefs_v1_json"
+    private const val KEY_SMART_MAILBOXES_JSON = "smart_mailboxes_v1_json"
+    private const val MESSAGES_FILE = "cached_messages.json"
     private const val CRASH_FILE = "last_crash_v2.txt"
 
     private fun prefs(context: Context) =
@@ -92,9 +111,73 @@ object MailLocalStore {
         prefs(context).getStringSet(KEY_NOTIFIED_UIDS, emptySet())?.toSet() ?: emptySet()
 
     fun saveNotifiedIds(context: Context, ids: Set<String>) {
-        // Keep bounded to most recent 500 IDs so SharedPreferences stays tiny
         val bounded = if (ids.size > 500) ids.toList().takeLast(500).toSet() else ids
         prefs(context).edit().putStringSet(KEY_NOTIFIED_UIDS, bounded).apply()
+    }
+
+    fun loadUiPrefs(context: Context): PersistedUiPrefs {
+        val raw = prefs(context).getString(KEY_UI_PREFS_JSON, null) ?: return PersistedUiPrefs()
+        return runCatching {
+            val o = JSONObject(raw)
+            val dts = runCatching { IosDynamicTypeSize.valueOf(o.optString("dts", IosDynamicTypeSize.Large.name)) }
+                .getOrDefault(IosDynamicTypeSize.Large)
+            val viewMode = runCatching { InboxViewMode.valueOf(o.optString("vm", InboxViewMode.CATEGORIES.name)) }
+                .getOrDefault(InboxViewMode.CATEGORIES)
+            val avPreset = runCatching { AvatarPriorityPreset.valueOf(o.optString("avp", AvatarPriorityPreset.CONTACTS_WA_INTERNET.name)) }
+                .getOrDefault(AvatarPriorityPreset.CONTACTS_WA_INTERNET)
+            PersistedUiPrefs(
+                dynamicTypeSize = dts,
+                adaptiveGlass = o.optBoolean("ag", true),
+                glassDiffusion = o.optDouble("gd", 0.5).toFloat().coerceIn(0f, 1f),
+                progressiveTopBarBlur = o.optBoolean("pb", true),
+                reduceTransparency = o.optBoolean("rt", false),
+                hdrEffects = o.optBoolean("hdr", false),
+                inboxViewMode = viewMode,
+                showContactPhotos = o.optBoolean("scp", true),
+                avatarPriority = avPreset
+            )
+        }.getOrDefault(PersistedUiPrefs())
+    }
+
+    fun saveUiPrefs(context: Context, ui: PersistedUiPrefs) {
+        val o = JSONObject().apply {
+            put("dts", ui.dynamicTypeSize.name)
+            put("ag", ui.adaptiveGlass)
+            put("gd", ui.glassDiffusion.toDouble())
+            put("pb", ui.progressiveTopBarBlur)
+            put("rt", ui.reduceTransparency)
+            put("hdr", ui.hdrEffects)
+            put("vm", ui.inboxViewMode.name)
+            put("scp", ui.showContactPhotos)
+            put("avp", ui.avatarPriority.name)
+        }
+        prefs(context).edit().putString(KEY_UI_PREFS_JSON, o.toString()).commit()
+    }
+
+    fun loadSmartMailboxes(context: Context, defaults: List<SmartMailboxSpec>): List<SmartMailboxSpec> {
+        val raw = prefs(context).getString(KEY_SMART_MAILBOXES_JSON, null) ?: return defaults
+        return runCatching {
+            val arr = JSONArray(raw)
+            val byKey = defaults.associateBy { it.key }
+            val ordered = mutableListOf<SmartMailboxSpec>()
+            val seen = mutableSetOf<String>()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val k = o.optString("k")
+                val base = byKey[k] ?: continue
+                if (seen.add(k)) {
+                    ordered += base.copy(enabled = o.optBoolean("e", base.enabled))
+                }
+            }
+            defaults.forEach { if (it.key !in seen) ordered += it }
+            ordered.ifEmpty { defaults }
+        }.getOrDefault(defaults)
+    }
+
+    fun saveSmartMailboxes(context: Context, list: List<SmartMailboxSpec>) {
+        val arr = JSONArray()
+        list.forEach { m -> arr.put(JSONObject().put("k", m.key).put("e", m.enabled)) }
+        prefs(context).edit().putString(KEY_SMART_MAILBOXES_JSON, arr.toString()).commit()
     }
 
     fun loadLivePrefs(context: Context): LiveUpdatePreferences {
@@ -287,8 +370,22 @@ object MailLocalStore {
     }
 
     fun loadSyncedMessages(context: Context): List<MailItem> {
-        val f = File(context.applicationContext.filesDir, MESSAGES_FILE)
-        if (!f.exists()) return emptyList()
+        val dir = context.applicationContext.filesDir
+        val primary = File(dir, MESSAGES_FILE)
+        val f = if (primary.exists()) {
+            primary
+        } else {
+            val legacy = listOf(
+                "cached_messages_v5.json",
+                "cached_messages_v4.json",
+                "cached_messages_v3.json",
+                "cached_messages_v2.json"
+            ).map { File(dir, it) }.firstOrNull { it.exists() }
+            if (legacy != null) {
+                runCatching { legacy.copyTo(primary, overwrite = true) }
+                if (primary.exists()) primary else legacy
+            } else return emptyList()
+        }
         return runCatching {
             val arr = JSONArray(f.readText())
             (0 until arr.length()).map { i ->

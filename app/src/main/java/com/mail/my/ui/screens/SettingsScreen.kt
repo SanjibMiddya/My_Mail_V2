@@ -26,6 +26,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import com.mail.my.data.model.MailAccount
+import com.mail.my.data.contacts.AvatarPriorityPreset
 import com.mail.my.data.model.MailSyncWindow
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
@@ -96,6 +97,9 @@ fun SettingsScreen(
     accounts: List<MailAccount>,
     syncWindow: MailSyncWindow,
     onSyncWindowChange: (MailSyncWindow) -> Unit,
+    avatarPriority: AvatarPriorityPreset,
+    onAvatarPriorityChange: (AvatarPriorityPreset) -> Unit,
+    onRefreshAvatars: () -> Unit,
     showSampleMails: Boolean,
     onShowSampleMailsChange: (Boolean) -> Unit,
     onSyncAllAccounts: () -> Unit,
@@ -365,6 +369,24 @@ fun SettingsScreen(
                                     label = { it.label }
                                 )
                             }
+                        )
+                        GlasmioListRow(
+                            title = "Avatar Photo Priority",
+                            subtitle = avatarPriority.description,
+                            trailing = {
+                                GlasmioPopUpButton(
+                                    selected = avatarPriority,
+                                    items = AvatarPriorityPreset.entries,
+                                    onSelected = onAvatarPriorityChange,
+                                    label = { it.label }
+                                )
+                            }
+                        )
+                        GlasmioPreferenceEntry(
+                            title = { Text("Refresh Sender Avatars") },
+                            description = "Re-check Contacts, WhatsApp, Gravatar & Company Logos",
+                            icon = { SfIcon("person.crop.circle", null, tint = colors.accent) },
+                            onClick = onRefreshAvatars
                         )
                         if (liveAccounts.isNotEmpty()) {
                             GlasmioPreferenceEntry(

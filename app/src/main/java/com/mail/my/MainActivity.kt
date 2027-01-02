@@ -17,7 +17,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.core.content.FileProvider
+import com.mail.my.data.contacts.AvatarPriorityPreset
 import com.mail.my.data.contacts.DeviceContactsRepository
+import com.mail.my.data.contacts.SenderAvatarResolver
+import com.mail.my.data.storage.PersistedUiPrefs
 import com.mail.my.data.storage.MailLocalStore
 import com.mail.my.data.sync.ImapSmtpMailEngine
 import com.mail.my.data.sync.MailServerFlag
@@ -303,12 +306,14 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
         ThemeMode.DARK -> true
         ThemeMode.LIGHT -> false
     }
-    var dynamicTypeSize by remember { mutableStateOf(IosDynamicTypeSize.Large) }
-    var adaptiveGlass by remember { mutableStateOf(true) }
-    var glassDiffusion by remember { mutableFloatStateOf(0.5f) }
-    var progressiveTopBarBlur by remember { mutableStateOf(true) }
-    var reduceTransparency by remember { mutableStateOf(false) }
-    var hdrEffects by remember { mutableStateOf(false) }
+    val savedUi = remember { MailLocalStore.loadUiPrefs(context) }
+    var dynamicTypeSize by remember { mutableStateOf(savedUi.dynamicTypeSize) }
+    var adaptiveGlass by remember { mutableStateOf(savedUi.adaptiveGlass) }
+    var glassDiffusion by remember { mutableFloatStateOf(savedUi.glassDiffusion) }
+    var progressiveTopBarBlur by remember { mutableStateOf(savedUi.progressiveTopBarBlur) }
+    var reduceTransparency by remember { mutableStateOf(savedUi.reduceTransparency) }
+    var hdrEffects by remember { mutableStateOf(savedUi.hdrEffects) }
+    var avatarPriority by remember { mutableStateOf(savedUi.avatarPriority) }
     var livePrefs by remember { mutableStateOf(MailLocalStore.loadLivePrefs(context)) }
     var syncWindow by remember { mutableStateOf(MailLocalStore.getSyncWindow(context)) }
     var showSampleMails by remember { mutableStateOf(MailLocalStore.getShowSampleMails(context)) }
@@ -380,7 +385,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
             MailLocalStore.loadAccounts(context).takeIf { it.isNotEmpty() } ?: SampleMailData.initialAccounts
         )
     }
-    var smartMailboxes by remember { mutableStateOf(SampleMailData.initialSmartMailboxes) }
+    var smartMailboxes by remember { mutableStateOf(MailLocalStore.loadSmartMailboxes(context, SampleMailData.initialSmartMailboxes)) }
     var vips by remember {
         mutableStateOf(MailLocalStore.loadVips(context) ?: SampleMailData.initialVips)
     }
@@ -398,8 +403,8 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
     var mailboxesEditMode by remember { mutableStateOf(false) }
     var activeMailboxTitle by remember { mutableStateOf("Inbox") }
     var activeMailboxFilter by remember { mutableStateOf("all_inboxes") }
-    var inboxViewMode by remember { mutableStateOf(InboxViewMode.CATEGORIES) }
-    var showContactPhotos by remember { mutableStateOf(true) }
+    var inboxViewMode by remember { mutableStateOf(savedUi.inboxViewMode) }
+    var showContactPhotos by remember { mutableStateOf(savedUi.showContactPhotos) }
     var activeCategory by remember { mutableStateOf(MailCategory.PRIMARY) }
     var filterConfig by remember { mutableStateOf(MailFilterConfig()) }
     var selectMode by remember { mutableStateOf(false) }
@@ -508,12 +513,44 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
         }
     }
 
-    // Load Device Contacts emails & real contact photos automatically when permission is granted!
-    LaunchedEffect(contactsReloadTick, messages.size) {
+    // Priority-Ordered Multi-Source Avatar Engine (Disk Cache Frame 1 -> Contacts -> WhatsApp -> Gravatar -> Brand Logo!)
+    var avatarRefreshTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(contactsReloadTick, avatarPriority, avatarRefreshTick, messages.size) {
         if (DeviceContactsRepository.hasContactsPermission(context)) {
             deviceEmailContacts = DeviceContactsRepository.loadAllEmailContacts(context)
-            val allEmails = messages.map { it.senderEmail }.toSet()
-            contactPhotoMap = DeviceContactsRepository.loadAvatarMapForEmails(context, allEmails)
+        }
+        val allEmails = messages.map { it.senderEmail.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
+        if (allEmails.isEmpty()) return@LaunchedEffect
+
+        // 1. Instant disk cache load (zero network lag on open!)
+        if (avatarRefreshTick == 0) {
+            val cached = SenderAvatarResolver.loadCachedDiskAvatars(context, allEmails)
+            if (cached.isNotEmpty()) {
+                contactPhotoMap = contactPhotoMap + cached
+            }
+        }
+
+        // 2. Extract phone hints from email signatures (`Ph: 8334867432`, `Mob: 8617778268`) for WhatsApp matching!
+        val phoneRe = Regex("""(?:\+91[\s-]?)?([6-9]\d{9})""")
+        val phoneHints = buildMap<String, String> {
+            messages.forEach { m ->
+                val em = m.senderEmail.trim().lowercase()
+                if (em !in this) {
+                    phoneRe.find(m.body)?.groupValues?.getOrNull(1)?.let { put(em, it) }
+                }
+            }
+        }
+
+        // 3. Resolve missing avatars strictly by user's selected priority preset!
+        val resolved = SenderAvatarResolver.resolveAvatarsForEmails(
+            context = context,
+            emails = allEmails,
+            preset = avatarPriority,
+            senderPhonesHint = phoneHints,
+            forceRefresh = avatarRefreshTick > 0
+        )
+        if (resolved.isNotEmpty()) {
+            contactPhotoMap = if (avatarRefreshTick > 0) resolved else (contactPhotoMap + resolved)
         }
     }
 
@@ -767,10 +804,27 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
         }
     }
 
-    // Persist real messages, accounts & VIPs automatically in background
+    // Persist ALL messages, accounts, VIPs, Smart Mailboxes & UI Settings automatically (ZERO reset on update!)
     LaunchedEffect(messages) { MailLocalStore.saveSyncedMessages(context, messages) }
     LaunchedEffect(accounts) { MailLocalStore.saveAccounts(context, accounts) }
     LaunchedEffect(vips) { MailLocalStore.saveVips(context, vips) }
+    LaunchedEffect(smartMailboxes) { MailLocalStore.saveSmartMailboxes(context, smartMailboxes) }
+    LaunchedEffect(dynamicTypeSize, adaptiveGlass, glassDiffusion, progressiveTopBarBlur, reduceTransparency, hdrEffects, inboxViewMode, showContactPhotos, avatarPriority) {
+        MailLocalStore.saveUiPrefs(
+            context,
+            PersistedUiPrefs(
+                dynamicTypeSize = dynamicTypeSize,
+                adaptiveGlass = adaptiveGlass,
+                glassDiffusion = glassDiffusion,
+                progressiveTopBarBlur = progressiveTopBarBlur,
+                reduceTransparency = reduceTransparency,
+                hdrEffects = hdrEffects,
+                inboxViewMode = inboxViewMode,
+                showContactPhotos = showContactPhotos,
+                avatarPriority = avatarPriority
+            )
+        )
+    }
 
     // Core Mail Mutations (with Refractive Liquid Glass Undo Toasts + Real IMAP Flag Sync!)
     val toggleRead: (String) -> Unit = { id ->
@@ -972,16 +1026,15 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
     }
     val triggerSync: () -> Unit = { syncLiveAccounts(true, null) }
 
-    // Ensure channels + schedule 15-min background JobService + smart SILENT launch sync (NO constant loading spinner!)
+    // Exact Gmail-style launch: instant offline-first load with ZERO spinner on open!
+    // Background 15-min JobService handles passive syncing & notifications; user pulls-to-refresh manually anytime!
     LaunchedEffect(Unit) {
         MailLiveUpdateManager.ensureAllChannels(context)
         if (accounts.any { it.isLiveConnected }) {
             MailSyncJobService.schedulePeriodicSync(context)
+            // Only do an automatic silent initial fetch if disk cache is completely empty (brand-new account)
             val hasRealCache = messages.any { !it.isSample }
-            val lastSyncAge = System.currentTimeMillis() - MailLocalStore.getLastSyncMillis(context)
             if (!hasRealCache) {
-                syncLiveAccounts(true, null)
-            } else if (lastSyncAge > 3 * 60_000L) {
                 syncLiveAccounts(false, null)
             }
         }
@@ -1070,7 +1123,8 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
             key == ROUTE_SETTINGS -> "Settings"
             key == ROUTE_GLASS_STUDIO -> "Adaptive Glass"
             key == ROUTE_READER -> {
-                messages.firstOrNull { it.id == activeReaderMessageId }?.subject ?: "Message"
+                val subj = messages.firstOrNull { it.id == activeReaderMessageId }?.subject ?: "Message"
+                if (subj.length > 18) subj.take(17).trimEnd() + "…" else subj
             }
             else -> "Mail"
         }
@@ -1913,6 +1967,20 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                                                                     syncLiveAccounts(true, nextWin)
                                                                 }
                                                             },
+                                                            avatarPriority = avatarPriority,
+                                                            onAvatarPriorityChange = { nextPreset ->
+                                                                avatarPriority = nextPreset
+                                                                SenderAvatarResolver.clearDiskCache(context)
+                                                                contactPhotoMap = emptyMap()
+                                                                avatarRefreshTick += 1
+                                                                toastHost.show("Avatar Priority Updated", nextPreset.label, icon = { SfIcon("person.crop.circle", null, tint = colors.accent) })
+                                                            },
+                                                            onRefreshAvatars = {
+                                                                SenderAvatarResolver.clearDiskCache(context)
+                                                                contactPhotoMap = emptyMap()
+                                                                avatarRefreshTick += 1
+                                                                toastHost.show("Refreshing Sender Avatars…", icon = { SfIcon("arrow.clockwise", null, tint = colors.accent) })
+                                                            },
                                                             showSampleMails = showSampleMails,
                                                             onShowSampleMailsChange = { enabled ->
                                                                 showSampleMails = enabled
@@ -2515,6 +2583,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                     // Native iOS Contact Poster Sheet (`4237.webp` — opens on ANY avatar click!)
                     ContactPosterSheet(
                         sender = contactPosterSender,
+                        resolvedAvatar = contactPosterSender?.let { s -> contactPhotoMap[s.senderEmail.lowercase()] },
                         totalFromSender = contactPosterSender?.let { s -> messages.count { it.senderEmail == s.senderEmail } } ?: 0,
                         onContactsPermissionGranted = { contactsReloadTick += 1 },
                         onComposeTo = { email ->
