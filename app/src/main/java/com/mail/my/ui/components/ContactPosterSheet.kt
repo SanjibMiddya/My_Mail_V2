@@ -362,7 +362,7 @@ fun ContactPosterSheet(
                 }
 
                 deviceDetails?.birthday?.let { bday ->
-                    val prettyBday = remember(bday) {
+                    val prettyBday = run {
                         runCatching {
                             LocalDate.parse(bday.trim()).format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH))
                         }.getOrDefault(bday)
@@ -424,7 +424,7 @@ fun ContactPosterSheet(
                 }
             }
 
-            val scrollAlpha = topBlurProgress.value.coerceIn(0f, 1f)
+            val scrollAlpha = topBlurProgress.coerceIn(0f, 1f)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
