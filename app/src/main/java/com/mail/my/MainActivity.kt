@@ -20,8 +20,8 @@ import androidx.core.content.FileProvider
 import com.mail.my.data.contacts.DeviceContactsRepository
 import com.mail.my.data.storage.MailLocalStore
 import com.mail.my.data.sync.ImapSmtpMailEngine
+import com.mail.my.data.sync.MailServerFlag
 import io.github.neoruaa.glasmio.glass.glasmioMenuAnchor
-import jakarta.mail.Flags
 import com.mail.my.data.contacts.EmailSuggestion
 import com.mail.my.data.model.AttachmentDraft
 import com.mail.my.ui.components.Ios27DocumentPickerSheet
@@ -741,7 +741,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
             val pwd = acc?.let { MailLocalStore.getAccountPassword(context, it.id) }
             if (acc != null && !pwd.isNullOrBlank()) {
                 scope.launch {
-                    ImapSmtpMailEngine.syncFlagToServer(acc, pwd, target.serverUid, Flags.Flag.SEEN, !nextUnread)
+                    ImapSmtpMailEngine.syncFlagToServer(acc, pwd, target.serverUid, MailServerFlag.SEEN, !nextUnread)
                 }
             }
         }
@@ -759,7 +759,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
             val pwd = acc?.let { MailLocalStore.getAccountPassword(context, it.id) }
             if (acc != null && !pwd.isNullOrBlank()) {
                 scope.launch {
-                    ImapSmtpMailEngine.syncFlagToServer(acc, pwd, target.serverUid, Flags.Flag.FLAGGED, nextFlag)
+                    ImapSmtpMailEngine.syncFlagToServer(acc, pwd, target.serverUid, MailServerFlag.FLAGGED, nextFlag)
                 }
             }
         }
@@ -802,74 +802,84 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
             scope.launch {
                 isRefreshing = true
                 syncProgress = 0.12f
-                val liveAccs = accounts.filter { it.isLiveConnected }
-                if (liveAccs.isEmpty()) {
-                    for (step in 1..5) {
-                        syncProgress = step / 5f
-                        delay(150L)
+                try {
+                    val liveAccs = accounts.filter { it.isLiveConnected }
+                    if (liveAccs.isEmpty()) {
+                        for (step in 1..5) {
+                            syncProgress = step / 5f
+                            delay(150L)
+                        }
+                        return@launch
                     }
-                    isRefreshing = false
-                    syncProgress = 0f
-                    return@launch
-                }
 
-                val vipSet = vips.map { it.second.lowercase() }.toSet()
-                val fetchedAll = mutableListOf<MailItem>()
-                var syncedCount = 0
-                var lastErr: String? = null
+                    val vipSet = vips.map { it.second.lowercase() }.toSet()
+                    val fetchedAll = mutableListOf<MailItem>()
+                    var syncedCount = 0
+                    var lastErr: String? = null
 
-                liveAccs.forEachIndexed { idx, acc ->
-                    val pwd = MailLocalStore.getAccountPassword(context, acc.id)
-                    if (!pwd.isNullOrBlank()) {
-                        val res = ImapSmtpMailEngine.syncAccount(acc, pwd, vipSet, maxMessages = 35)
-                        res.onSuccess { list ->
-                            fetchedAll.addAll(list)
-                            syncedCount += 1
-                        }.onFailure { err ->
-                            lastErr = err.message
+                    liveAccs.forEachIndexed { idx, acc ->
+                        val pwd = MailLocalStore.getAccountPassword(context, acc.id)
+                        if (!pwd.isNullOrBlank()) {
+                            val res = ImapSmtpMailEngine.syncAccount(acc, pwd, vipSet, maxMessages = 35)
+                            res.onSuccess { list ->
+                                fetchedAll.addAll(list)
+                                syncedCount += 1
+                            }.onFailure { err ->
+                                lastErr = err.message ?: err.javaClass.simpleName
+                            }
+                        }
+                        syncProgress = ((idx + 1).toFloat() / liveAccs.size.coerceAtLeast(1)).coerceIn(0.2f, 0.95f)
+                    }
+
+                    if (fetchedAll.isNotEmpty()) {
+                        val fetchedIds = fetchedAll.map { it.id }.toSet()
+                        val preservedNonInboxOrSample = messages.filter { m ->
+                            (m.isSample && showSampleMails) ||
+                                (!m.isSample && m.folderName != "Inbox" && m.id !in fetchedIds)
+                        }
+                        val nextMessages = (fetchedAll + preservedNonInboxOrSample)
+                            .sortedByDescending { it.receivedAtMillis }
+                        messages = nextMessages
+                        MailLocalStore.saveSyncedMessages(context, nextMessages)
+
+                        val freshOtp = fetchedAll.firstOrNull {
+                            it.isUnread && !it.otpCode.isNullOrBlank() &&
+                                (System.currentTimeMillis() - it.receivedAtMillis) < 10 * 60_000L
+                        }
+                        if (freshOtp?.otpCode != null && livePrefs.masterEnabled && livePrefs.otpEnabled) {
+                            startOtpLiveUpdate(freshOtp.senderName, freshOtp.otpCode)
                         }
                     }
-                    syncProgress = ((idx + 1).toFloat() / liveAccs.size.coerceAtLeast(1)).coerceIn(0.2f, 0.95f)
-                }
 
-                if (fetchedAll.isNotEmpty()) {
-                    val fetchedIds = fetchedAll.map { it.id }.toSet()
-                    val preservedNonInboxOrSample = messages.filter { m ->
-                        (m.isSample && showSampleMails) ||
-                            (!m.isSample && m.folderName != "Inbox" && m.id !in fetchedIds)
+                    syncProgress = 1f
+                    delay(160L)
+
+                    if (showToast) {
+                        if (syncedCount > 0) {
+                            toastHost.show(
+                                title = "Inbox Synced",
+                                body = "${fetchedAll.size} live messages updated",
+                                icon = { SfIcon("checkmark.circle.fill", null, tint = Color(0xFF34C759)) }
+                            )
+                        } else if (!lastErr.isNullOrBlank()) {
+                            toastHost.show(
+                                title = "Sync Error",
+                                body = lastErr,
+                                icon = { SfIcon("nosign", null, tint = Color(0xFFFF3B30)) }
+                            )
+                        }
                     }
-                    messages = (fetchedAll + preservedNonInboxOrSample)
-                        .sortedByDescending { it.receivedAtMillis }
-
-                    // Automatically post Android 16 Live Update if a brand-new unread OTP arrived!
-                    val freshOtp = fetchedAll.firstOrNull {
-                        it.isUnread && !it.otpCode.isNullOrBlank() &&
-                            (System.currentTimeMillis() - it.receivedAtMillis) < 10 * 60_000L
-                    }
-                    if (freshOtp?.otpCode != null && livePrefs.masterEnabled && livePrefs.otpEnabled) {
-                        startOtpLiveUpdate(freshOtp.senderName, freshOtp.otpCode)
-                    }
-                }
-
-                syncProgress = 1f
-                delay(160L)
-                isRefreshing = false
-                syncProgress = 0f
-
-                if (showToast) {
-                    if (syncedCount > 0) {
-                        toastHost.show(
-                            title = "Inbox Synced",
-                            body = "${fetchedAll.size} live messages updated",
-                            icon = { SfIcon("checkmark.circle.fill", null, tint = Color(0xFF34C759)) }
-                        )
-                    } else if (!lastErr.isNullOrBlank()) {
+                } catch (t: Throwable) {
+                    if (showToast) {
                         toastHost.show(
                             title = "Sync Error",
-                            body = lastErr,
+                            body = "${t.javaClass.simpleName}: ${t.message ?: "Connection failed"}",
                             icon = { SfIcon("nosign", null, tint = Color(0xFFFF3B30)) }
                         )
                     }
+                } finally {
+                    isRefreshing = false
+                    syncProgress = 0f
                 }
             }
         }
@@ -2237,8 +2247,10 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                         onAccountAdded = { newAcc, password, protectPrivacy ->
                             MailLocalStore.saveAccountPassword(context, newAcc.id, password)
                             val existingLive = accounts.filter { it.isLiveConnected && !it.email.equals(newAcc.email, ignoreCase = true) }
-                            accounts = existingLive + newAcc
-                            // Switch off demo samples automatically once a real account connects (can re-enable in Settings!)
+                            val updatedAccounts = existingLive + newAcc
+                            // Persist SYNCHRONOUSLY before syncing so the connected account is NEVER lost!
+                            MailLocalStore.saveAccounts(context, updatedAccounts)
+                            accounts = updatedAccounts
                             showSampleMails = false
                             MailLocalStore.setShowSampleMails(context, false)
                             messages = messages.filterNot { it.isSample }

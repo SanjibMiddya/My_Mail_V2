@@ -902,15 +902,22 @@ fun AddAccountFlowSheet(
                                 val host = imapHost.trim().ifBlank { ImapSmtpMailEngine.presetForProvider(selectedProvider, cleanEmail).imapHost }
                                 val port = imapPortText.toIntOrNull() ?: 993
                                 scope.launch {
-                                    val res = ImapSmtpMailEngine.verifyConnection(cleanEmail, cleanPass, host, port)
-                                    verifying = false
-                                    if (res.isSuccess) {
-                                        imapHost = host
-                                        step = 2
-                                    } else {
-                                        val ex = res.exceptionOrNull()
-                                        val detail = ex?.message?.takeIf { it.isNotBlank() } ?: ex?.javaClass?.simpleName ?: "Authentication failed"
-                                        verifyError = "Could not sign in: $detail"
+                                    try {
+                                        val res = ImapSmtpMailEngine.verifyConnection(cleanEmail, cleanPass, host, port)
+                                        if (res.isSuccess) {
+                                            imapHost = host
+                                            step = 2
+                                        } else {
+                                            val ex = res.exceptionOrNull()
+                                            val detail = ex?.message?.takeIf { it.isNotBlank() }
+                                                ?: ex?.javaClass?.simpleName
+                                                ?: "Authentication failed"
+                                            verifyError = "Could not sign in: $detail"
+                                        }
+                                    } catch (t: Throwable) {
+                                        verifyError = "Sign-in error (${t.javaClass.simpleName}): ${t.message ?: "Unknown failure"}"
+                                    } finally {
+                                        verifying = false
                                     }
                                 }
                             }
