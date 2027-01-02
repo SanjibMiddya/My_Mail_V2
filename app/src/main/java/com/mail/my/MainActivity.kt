@@ -203,6 +203,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installCrashRecorder()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
@@ -236,6 +237,28 @@ class MainActivity : ComponentActivity() {
                     }
                 )
             }
+        }
+    }
+
+    private fun installCrashRecorder() {
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                val sb = StringBuilder()
+                sb.append("Thread: ").append(thread.name).append('\n')
+                sb.append(throwable.javaClass.name).append(": ").append(throwable.message ?: "").append('\n')
+                throwable.stackTrace.take(18).forEach { el ->
+                    sb.append("  at ").append(el.toString()).append('\n')
+                }
+                throwable.cause?.let { c ->
+                    sb.append("Caused by: ").append(c.javaClass.name).append(": ").append(c.message ?: "").append('\n')
+                    c.stackTrace.take(10).forEach { el ->
+                        sb.append("  at ").append(el.toString()).append('\n')
+                    }
+                }
+                MailLocalStore.saveLastCrash(applicationContext, sb.toString())
+            }
+            prev?.uncaughtException(thread, throwable)
         }
     }
 
@@ -427,6 +450,7 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
     var categorizeTarget by remember { mutableStateOf<MailItem?>(null) }
     var replyActionTarget by remember { mutableStateOf<MailItem?>(null) }
     var confirmTrashId by remember { mutableStateOf<String?>(null) }
+    var recordedCrashReport by remember { mutableStateOf(MailLocalStore.loadLastCrash(context)) }
 
     val toastHost = rememberLiquidGlassToastHostState()
 
@@ -2262,6 +2286,35 @@ private fun MyMailUiFreezeApp(onWindowConfig: (isDark: Boolean, hdrEnabled: Bool
                             syncLiveAccounts(true)
                         },
                         onDismiss = { showAddAccount = false }
+                    )
+
+                    GlasmioAlertDialog(
+                        visible = recordedCrashReport != null,
+                        onDismissRequest = {
+                            MailLocalStore.clearLastCrash(context)
+                            recordedCrashReport = null
+                        },
+                        title = "Previous Crash Log",
+                        message = recordedCrashReport?.take(600).orEmpty(),
+                        buttons = listOf(
+                            GlasmioAlertButtonSpec(
+                                label = "Copy Log",
+                                onClick = {
+                                    recordedCrashReport?.let { copyTextToClipboard("CrashLog", it) }
+                                    MailLocalStore.clearLastCrash(context)
+                                    recordedCrashReport = null
+                                    toastHost.show("Crash Log Copied", icon = { SfIcon("doc.on.doc", null, tint = colors.accent) })
+                                }
+                            ),
+                            GlasmioAlertButtonSpec(
+                                label = "Dismiss",
+                                onClick = {
+                                    MailLocalStore.clearLastCrash(context)
+                                    recordedCrashReport = null
+                                },
+                                role = GlasmioAlertButtonRole.Cancel
+                            )
+                        )
                     )
 
                     GlasmioAlertDialog(

@@ -38,6 +38,7 @@ object MailLocalStore {
     private const val KEY_LIVE_PREFS_JSON = "live_prefs_json"
     private const val KEY_PWD_PREFIX = "enc_pwd_"
     private const val MESSAGES_FILE = "cached_messages_v2.json"
+    private const val CRASH_FILE = "last_crash_v2.txt"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -156,12 +157,12 @@ object MailLocalStore {
             }
             arr.put(o)
         }
-        prefs(context).edit().putString(KEY_ACCOUNTS_JSON, arr.toString()).apply()
+        prefs(context).edit().putString(KEY_ACCOUNTS_JSON, arr.toString()).commit()
     }
 
     fun saveAccountPassword(context: Context, accountId: String, password: String) {
         val encoded = encryptString(password)
-        prefs(context).edit().putString("$KEY_PWD_PREFIX$accountId", encoded).apply()
+        prefs(context).edit().putString("$KEY_PWD_PREFIX$accountId", encoded).commit()
     }
 
     fun getAccountPassword(context: Context, accountId: String): String? {
@@ -170,7 +171,22 @@ object MailLocalStore {
     }
 
     fun removeAccountPassword(context: Context, accountId: String) {
-        prefs(context).edit().remove("$KEY_PWD_PREFIX$accountId").apply()
+        prefs(context).edit().remove("$KEY_PWD_PREFIX$accountId").commit()
+    }
+
+    fun saveLastCrash(context: Context, report: String) {
+        runCatching {
+            File(context.applicationContext.filesDir, CRASH_FILE).writeText(report.take(4000))
+        }
+    }
+
+    fun loadLastCrash(context: Context): String? = runCatching {
+        val f = File(context.applicationContext.filesDir, CRASH_FILE)
+        if (f.exists()) f.readText().takeIf { it.isNotBlank() } else null
+    }.getOrNull()
+
+    fun clearLastCrash(context: Context) {
+        runCatching { File(context.applicationContext.filesDir, CRASH_FILE).delete() }
     }
 
     fun saveSyncedMessages(context: Context, messages: List<MailItem>) {

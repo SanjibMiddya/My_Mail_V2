@@ -49,6 +49,8 @@ import com.mail.my.data.model.MailItem
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.systemGray5
+import io.github.neoruaa.glasmio.glass.GlassEmphasis
+import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.preference.GlasmioPreferenceEntry
 import io.github.neoruaa.glasmio.preference.GlasmioPreferenceGroupTitle
@@ -1138,7 +1140,10 @@ fun AddAccountFlowSheet(
                         }
                         item {
                             Spacer(Modifier.height(6.dp))
+                            val safeBtnBackdrop = remember { emptyBackdrop() }
                             GlasmioButton(
+                                backdrop = safeBtnBackdrop,
+                                emphasis = GlassEmphasis.Prominent,
                                 onClick = {
                                     val cleanEmail = email.trim()
                                     val isGmailAppPass = selectedProvider == "Google" && !cleanEmail.endsWith("@shriramfinance.me", true)
